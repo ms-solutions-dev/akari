@@ -390,7 +390,7 @@ struct StartView: View {
                     ForEach(Array(further.enumerated()), id: \.element.id) { i, l in
                         EntryRow(
                             entry: .title(l.title), secondaryLine: Text(verbatim: StartView.statusLine(l)),
-                            withKind: true, coverWidth: TileMetrics.rowLarge
+                            withKind: true, coverWidth: TileMetrics.rowLarge, opensReader: true
                         )
                         // Six points of air: at AX1 the text fills the cover height, and
                         // without margin the badge stuck to the hairline.
@@ -718,7 +718,7 @@ struct ContinueReadingList: View {
             ForEach(inventory.shelf.continueReading.filter { $0.title.kind.isAudible == listen }) { l in
                 EntryRow(
                     entry: .title(l.title), secondaryLine: Text(verbatim: StartView.statusLine(l)),
-                    withKind: true
+                    withKind: true, opensReader: true
                 )
                 .swipeActions(edge: .trailing) {
                     Button {

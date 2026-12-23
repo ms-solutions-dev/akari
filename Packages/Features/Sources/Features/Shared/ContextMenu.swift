@@ -63,6 +63,10 @@ struct TitleMenuContent: View {
                     Image(systemName: title.kind.isAudible ? "headphones" : "book")
                 }
             }
+            // Where a tap opens the reader (continue-reading rows), the detail is one long press away.
+            NavigationLink(value: Target.title(title.identifier)) {
+                Label(app: "menu.details", systemImage: "info.circle")
+            }
             if let series = title.series {
                 NavigationLink(value: Target.series(series.identifier)) {
                     Label(app: "menu.series", systemImage: "books.vertical")

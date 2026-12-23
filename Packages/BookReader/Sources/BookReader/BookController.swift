@@ -338,9 +338,23 @@ public final class BookController: NSObject {
 
     /// Where to start: the CFI from the saved state, otherwise the fraction, otherwise the front.
     private func startLocator(_ halter: Halter) async -> Locator? {
-        switch book.start {
+        await locate(book.start, halter)
+    }
+
+    /// A saved position as a locator: the CFI's chapter (with the element path left for after
+    /// the jump), otherwise the fraction, for PDF the page.
+    private func locate(_ position: ReadingState.Position?, _ halter: Halter) async -> Locator? {
+        switch position {
         case .position(let cfi, let fraction):
             if let spot = BookLocation(cfi: cfi), let locator = locator(for: spot, halter.value) {
+                // A CFI without an element path names only the chapter: its start would throw the
+                // reader back up to a whole chapter, while the fraction says where it really was.
+                if spot.steps.isEmpty, fraction > 0,
+                    let precise = await halter.value.locate(progression: fraction)
+                {
+                    Diagnostics.step("Start at \(cfi) by fraction", since: nil, area: "Reader")
+                    return precise
+                }
                 pending = spot.steps.isEmpty ? nil : spot.steps
                 Diagnostics.step("Start at \(cfi)", since: nil, area: "Reader")
                 return locator
@@ -549,6 +563,29 @@ public final class BookController: NSObject {
         let index = min(max(Int((Double(flat.count - 1) * fraction).rounded()), 0), flat.count - 1)
         rememberJump()
         Task { _ = await go(to: flat[index]) }
+    }
+
+    /// The place shown now as a position - for a bookmark (2A).
+    public func currentPosition() async -> ReadingState.Position? {
+        if isPdf { return .page(max(page, 1), from: max(count, 1)) }
+        guard let locator = layout else { return nil }
+        return .position(cfi: await determineCFI(locator), fraction: fraction)
+    }
+
+    /// "Chapter 4 · 12 %", for PDF "p. 63" - how a bookmark is called in lists.
+    public var placeName: String {
+        if isPdf { return Wording.phrase("book.pageOf", max(page, 1), max(count, 1)) }
+        let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+        return [chapter, percent].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Goes to a bookmark.
+    public func show(_ position: ReadingState.Position) {
+        guard let halter else { return }
+        rememberJump()
+        Task {
+            if let target = await locate(position, halter) { _ = await go(to: target) }
+        }
     }
 
     public func jump(to entry: ContentEntry) {
@@ -943,17 +980,27 @@ public final class BookController: NSObject {
         rememberJump()
         Task {
             _ = await go(to: hit.locator)
+            markedPage = nil
             epub?.apply(
                 decorations: [
                     Decoration(
                         id: "treffer", locator: hit.locator, style: .highlight(tint: .systemYellow))
                 ], in: searchGroup)
+            // The jump's own location report can arrive after `go` returns: take the page
+            // only once it has settled, or the marking would vanish at once.
+            try? await Task.sleep(for: .milliseconds(700))
+            markedPage = page
         }
     }
 
     public func eraseMarking() {
+        markedPage = nil
         epub?.apply(decorations: [], in: searchGroup)
     }
+
+    /// The page the yellow search hit was marked on. `eraseMarking()` had no caller: the
+    /// marking stayed for the rest of the book. Now it goes once the reader turns on.
+    private var markedPage: Int?
 
     // MARK: - Position
 
@@ -984,7 +1031,10 @@ public final class BookController: NSObject {
 
     private func report(_ locator: Locator) {
         guard pending == nil else { return }
-        let done = count > 0 && page >= count
+        // An EPUB's page count is extrapolated until every chapter was measured: "read" from
+        // `page >= count` marked books done in the middle. The position in the last chapter
+        // of the reading order is measured, not estimated.
+        let done = isPdf ? count > 0 && page >= count : BookController.atEnd(locator, publication)
         if isPdf {
             book.report(.page(max(page, 1), from: max(count, 1)), done)
             return
@@ -997,6 +1047,15 @@ public final class BookController: NSObject {
             lastReport = spot
             book.report(.position(cfi: cfi, fraction: fraction), done)
         }
+    }
+
+    /// Whether the locator stands at the end of the book: in the last entry of the reading order,
+    /// on its last screen — or, where Readium knows it, at the end of the whole.
+    nonisolated static func atEnd(_ locator: Locator, _ publication: Publication?) -> Bool {
+        if let total = locator.locations.totalProgression, total >= 0.995 { return true }
+        guard let last = publication?.readingOrder.last else { return false }
+        let here = locator.href.string.split(separator: "#").first.map(String.init) ?? locator.href.string
+        return SpineCard.equal(last.url().string, here) && (locator.locations.progression ?? 0) >= 0.98
     }
 
     /// What the last report said, to send each spot only once.
@@ -1044,6 +1103,7 @@ extension BookController: EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     public func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         refresh(locator)
+        if let marked = markedPage, page != marked { eraseMarking() }
         if let steps = pending {
             pending = nil
             Task {
@@ -1053,8 +1113,14 @@ extension BookController: EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     (value as? Bool) != true
                 {
                     Diagnostics.step(
-                        "CFI position not found, chapter start — \(String(describing: value))", since: nil,
+                        "CFI position not found, by fraction — \(String(describing: value))", since: nil,
                         area: "Reader")
+                    // Not the chapter start: the fraction of the saved state is the better guess.
+                    if case .position(_, let fraction)? = book.start, fraction > 0,
+                        let target = await halter?.value.locate(progression: fraction)
+                    {
+                        _ = await go(to: target)
+                    }
                 }
             }
             return

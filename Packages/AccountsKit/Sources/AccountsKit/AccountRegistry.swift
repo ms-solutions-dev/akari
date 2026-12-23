@@ -142,8 +142,9 @@ public final class AccountRegistry {
     public func source(_ slot: AccountSlot) -> (any Source)? {
         if let q = sources[slot] { return q }
         guard let account = state(slot)?.account else { return nil }
+        // Awaited, not fired off: the kit only hands out the new token once it is in the keychain.
         let q = factory.source(account) { [weak self] new in
-            Task { @MainActor in self?.renew(new) }
+            await self?.renew(new)
         }
         sources[slot] = q
         return q
@@ -359,7 +360,13 @@ public final class AccountRegistry {
             var entry = state.entry
         else { return }
         entry.account = account
-        try? persistence.persist(entry, on: state.slot)
+        do {
+            try persistence.persist(entry, on: state.slot)
+        } catch {
+            // The pair lives on in memory until the app ends; after that the account is signed out.
+            Diagnostics.network.error(
+                "Account: renewed token not stored: \(String(describing: error), privacy: .public)")
+        }
         set(state.slot) { $0.entry = entry }
     }
 }

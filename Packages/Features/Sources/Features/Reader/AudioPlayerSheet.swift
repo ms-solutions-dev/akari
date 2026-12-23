@@ -27,6 +27,7 @@ struct AudioPlayerSheet: View {
     @Environment(StockService.self) private var stock
     @Environment(Player.self) private var player
     @Environment(ReadCall.self) private var reader
+    @Environment(Notebook.self) private var notebook
     @Environment(\.imageTransport) private var transport
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dismiss) private var dismissSheet
@@ -63,11 +64,18 @@ struct AudioPlayerSheet: View {
         .paper()
         .task {
             // If it is already in the player, just show it: no second state, no jump.
+            let mark = reader.take(title.identifier)
             if player.audiobook?.id == title.identifier.description {
+                if case .second(let second, _)? = mark?.position { player.jump(to: second) }
                 ready = true
                 return
             }
             guard resolution == nil else { return }
+            if let mark {
+                resolution = .take(mark, supply: false)
+                await load(start: mark)
+                return
+            }
             let e = await inventory.decide(for: title.identifier)
             if case .question(let here, let there) = e {
                 Haptics.warning()
@@ -92,6 +100,13 @@ struct AudioPlayerSheet: View {
             self.conflict = nil
             Task { await load(start: state) }
         }
+        // Already in the player, the decision above is skipped: ask once on appearing too.
+        .elsewhereHint(
+            title.identifier, checkOnAppear: player.audiobook?.id == title.identifier.description
+        ) { there in
+            inventory.adopt(there, for: title.identifier)
+            if case .second(let second, _) = there.position { player.jump(to: second, shouldReport: false) }
+        }
         .readingHandoff(title)
     }
 
@@ -105,7 +120,7 @@ struct AudioPlayerSheet: View {
         AudiobookStarter(
             player: player, stock: stock, reader: reader, inventory: inventory, readingTime: readingTime,
             settings: settings, transport: transport,
-            coverEdge: AudiobookStarter.coverEdge(displayScale: displayScale))
+            coverEdge: AudiobookStarter.coverEdge(displayScale: displayScale), notebook: notebook)
     }
 
     private func load(start: ReadingState?) async {

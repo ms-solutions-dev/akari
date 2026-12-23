@@ -405,7 +405,7 @@ struct VolumeRow: View {
                 name: Text(verbatim: Display(volume, inBookSeries: true).name),
                 secondaryLine: VolumeRow.secondaryLine(volume, state: state),
                 badge: inventory.shelf.keep.contains(volume.identifier)
-                    ? Text(verbatim: Phrase.from("title.keep").uppercased()) : nil,
+                    ? Text(verbatim: Phrase.from("keep.onDevice").uppercased()) : nil,
                 ongoing: ongoing)
         }
         .buttonStyle(.plain)

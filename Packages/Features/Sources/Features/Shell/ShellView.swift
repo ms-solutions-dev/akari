@@ -319,6 +319,7 @@ public struct ShellView: View {
             .environment(metering)
             .environment(player)
             .environment(readingTime)
+            .environment(context.notebook)
             .environment(context.notifications)
             .environment(\.imageTransport, imageTransport)
             .theme(themes.chosen)
@@ -434,6 +435,7 @@ public struct ShellView: View {
                 Task {
                     await inventory.supply()
                     resumeDownloads()
+                    readAhead.run()
                 }
             }
             // Different path, different line: what the Wi-Fi carried says nothing about the tunnel.
@@ -453,12 +455,21 @@ public struct ShellView: View {
                 if new == .active {
                     core.sameCloudSince()
                     core.checkEpisodesOccasionally()
+                    // iOS cut the fetch while the app was away: go on where it stopped.
+                    resumeDownloads()
+                    readAhead.run()
                 }
                 guard new == .active, !preview, accounts.configured else { return }
                 let stale =
                     inventory.renewed.map { Date().timeIntervalSince($0) > ShellView.freshFor } ?? true
                 Task {
-                    if stale { await inventory.refresh() } else { await inventory.supply() }
+                    if stale {
+                        await inventory.refresh()
+                    } else {
+                        await inventory.supply()
+                        // Read on the iPad a minute ago: the start page should know it now.
+                        await inventory.refreshStates()
+                    }
                 }
             }
             // Light and tilt rest while a full-screen sheet lies above or the app
@@ -515,6 +526,7 @@ public struct ShellView: View {
                 .environment(reader)
                 .environment(notices)
                 .environment(readingTime)
+                .environment(context.notebook)
                 .environment(\.imageTransport, imageTransport)
                 // The sheet itself is visible: its light (loading view, player) breathes.
                 // The theme sits inside each reader; outside it would paint its paper behind the drag.
@@ -548,6 +560,7 @@ public struct ShellView: View {
                             .environment(reader)
                             .environment(notices)
                             .environment(readingTime)
+                            .environment(context.notebook)
                             .environment(\.imageTransport, imageTransport)
                             .environment(\.lightHeld, scene != .active)
                             // Like a sheet for VoiceOver: a closed-off area, the app
@@ -629,12 +642,17 @@ public struct ShellView: View {
     /// The transport for covers, pages and files: the core's measured one.
     private var imageTransport: @Sendable (Provider) -> any Transport { core.imageTransport }
 
+    /// The reading stock rule (3B) with the shell's services.
+    private var readAhead: ReadAhead {
+        ReadAhead(inventory: inventory, stock: stock, network: network, transport: imageTransport)
+    }
+
     /// What was left over while fetching (app quit, network gone) continues as soon as a
     /// usable network is there and the library knows the title, via `Range` from the
     /// last position. Only at home: on the road the offline store waits as always.
     private func resumeDownloads() {
         guard network.route.largeAmountsAcceptable else { return }
-        for identifier in stock.interrupted {
+        for identifier in stock.interrupted where stock.mayResume(identifier) {
             // The data package first: a title the catalog currently does not deliver still resumes.
             guard let title = stock.entry(identifier)?.title ?? inventory.title(identifier),
                 let source = inventory.source(identifier.source)

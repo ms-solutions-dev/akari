@@ -28,6 +28,14 @@ public struct AudioPlayerView: View {
     let player: Player
     @State private var chapterOpen = false
     @State private var speedOpen = false
+    @State private var sleepOpen = false
+    @State private var bookmarksOpen = false
+    /// The bookmark just set: "Note" stays offered for a few seconds (2A).
+    @State private var fresh: UUID?
+    @State private var noting: UUID?
+    @State private var noteText = ""
+    /// The night view over the player while the timer runs (4C).
+    @State private var night = false
     @State private var dragging: Double?
     @State private var clock = Date()
     static let dragToClose: CGFloat = 120
@@ -113,6 +121,54 @@ public struct AudioPlayerView: View {
             ChapterSheet(player: player)
                 .theme(theme)
         }
+        .overlay(alignment: .bottom) {
+            if let fresh {
+                Button {
+                    noteText = ""
+                    noting = fresh
+                    self.fresh = nil
+                } label: {
+                    Label(app: "bookmarks.note", systemImage: "square.and.pencil")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 40)
+                        .background(.thinMaterial, in: Capsule())
+                }
+                .padding(.bottom, 24)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: fresh) {
+                    try? await Task.sleep(for: .seconds(5))
+                    if self.fresh == fresh { withAnimation(Motion.soft(calm)) { self.fresh = nil } }
+                }
+            }
+        }
+        .noteAlert(isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), text: $noteText) {
+            if let noting { player.audiobook?.bookmarks?.setNote(noting, noteText) }
+        }
+        .sheet(isPresented: $bookmarksOpen) {
+            if let bridge = player.audiobook?.bookmarks {
+                BookmarkList(
+                    lines: bridge.list().map { BookmarkLine(id: $0.id, label: $0.label, note: $0.note) },
+                    go: { id in
+                        if case .second(let s, _)? = bridge.list().first(where: { $0.id == id })?.position {
+                            player.jump(to: s)
+                        }
+                    },
+                    setNote: { id, text in bridge.setNote(id, text) },
+                    remove: { id in bridge.remove(id) })
+            }
+        }
+        .sheet(isPresented: $sleepOpen) {
+            SleepSheet(player: player) { night = true }
+                .theme(theme)
+        }
+        .overlay {
+            if night, player.sleep != nil {
+                NightView(player: player) { withAnimation(Motion.soft(calm)) { night = false } }
+                    .transition(.opacity)
+            }
+        }
+        .animation(Motion.soft(calm), value: night)
         .task(id: player.sleepEnd) {
             // The remaining sleep time counts down visibly - only if one is running:
             // the per-second tick otherwise made the whole sheet recompute every second.
@@ -320,22 +376,10 @@ public struct AudioPlayerView: View {
                     }
                 }
             }
-            Menu {
-                ForEach(SleepTimer.selection, id: \.self) { choice in
-                    Button {
-                        player.set(sleep: choice)
-                    } label: {
-                        Text(verbatim: sleepText(choice))
-                    }
-                }
-                if player.sleep != nil {
-                    Divider()
-                    Button(role: .destructive) {
-                        player.set(sleep: nil)
-                    } label: {
-                        Text(app: "player.sleepOff")
-                    }
-                }
+            // Without a timer the sheet (4B), with one the night view (4C) - from there "+10 min"
+            // and "Off"; a long press always reaches the sheet.
+            Button {
+                if player.sleep == nil { sleepOpen = true } else { night = true }
             } label: {
                 VStack(spacing: 2) {
                     Image(systemName: player.sleep == nil ? "moon" : "moon.fill")
@@ -347,7 +391,28 @@ public struct AudioPlayerView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: TapTarget.atLeast)
             }
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in sleepOpen = true })
             .accessibilityLabel(Text(app: "player.sleep"))
+            .accessibilityAction(named: Text(app: "player.sleep")) { sleepOpen = true }
+            if let bridge = player.audiobook?.bookmarks {
+                Button {
+                    let label = PlayRules.clock(player.time)
+                    if let mark = bridge.toggle(.second(player.time, from: player.duration), label) {
+                        Haptics.success()
+                        withAnimation(Motion.soft(calm)) { fresh = mark.id }
+                    } else {
+                        Haptics.selection()
+                    }
+                } label: {
+                    Image(systemName: bridge.list().isEmpty ? "bookmark" : "bookmark.fill")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: TapTarget.atLeast)
+                }
+                // Tap sets a bookmark at the second heard, a long press shows them all.
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in bookmarksOpen = true })
+                .accessibilityLabel(Text(app: "bookmarks.add"))
+                .accessibilityAction(named: Text(app: "bookmarks.title")) { bookmarksOpen = true }
+            }
             AirPlayButton(color: theme.accent.color)
                 .frame(maxWidth: .infinity, minHeight: TapTarget.atLeast)
                 .accessibilityLabel(Text(app: "player.airplay"))
@@ -366,13 +431,6 @@ public struct AudioPlayerView: View {
 
     private func tempoText(_ t: Double) -> String {
         t.formatted(.number.precision(.fractionLength(0...2))) + "×"
-    }
-
-    private func sleepText(_ choice: SleepTimer) -> String {
-        switch choice {
-        case .minutes(let n): Wording.phrase("player.minutes", n)
-        case .chapterEnd: String(localized: "player.chapterEnd", bundle: .main)
-        }
     }
 
     private func sleepRemaining(_ choice: SleepTimer) -> String {

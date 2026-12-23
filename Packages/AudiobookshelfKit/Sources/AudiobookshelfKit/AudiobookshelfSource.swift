@@ -12,19 +12,39 @@ import SourcesKit
 public final class AudiobookshelfSource: Source, Sendable {
     public let account: AudiobookshelfAccount
     let fetcher: ServerFetch
+    private let tokens: AudiobookshelfTokenGuard
 
     static let pageSize = 500
 
-    public init(account: AudiobookshelfAccount, transport: any Transport = URLSession.forSource()) {
+    /// - Parameter changed: Called with the renewed account and awaited before the new token
+    ///   is used — the refresh token rotates, a pair only in memory is gone after a kill.
+    public init(
+        account: AudiobookshelfAccount, transport: any Transport = URLSession.forSource(),
+        changed: @escaping @Sendable (AudiobookshelfAccount) async -> Void = { _ in }
+    ) {
         self.account = account
-        self.fetcher = ServerFetch(baseURL: account.server, source: account.identifier, transport: transport)
+        let plain = ServerFetch(baseURL: account.server, source: account.identifier, transport: transport)
+        let tokens = AudiobookshelfTokenGuard(
+            token: account.token, refreshToken: account.refreshToken, fetcher: plain
+        ) { access, refresh in
+            var new = account
+            new.token = access
+            new.refreshToken = refresh
+            await changed(new)
+        }
+        self.tokens = tokens
+        self.fetcher = ServerFetch(
+            baseURL: account.server, source: account.identifier,
+            transport: AudiobookshelfAuthorizing(base: transport, guardian: tokens))
     }
 
     public var identifier: SourceID { account.identifier }
     public var capabilities: Capabilities { account.capabilities }
 
+    /// The latest token — renewed by every fetch of the source, read synchronously by covers,
+    /// downloads and the player.
     public func headerLines() -> [String: String] {
-        ["Authorization": "Bearer " + account.token]
+        ["Authorization": "Bearer " + tokens.mirror.withLock { $0 }]
     }
 
     // MARK: - Sign in
@@ -40,15 +60,19 @@ public final class AudiobookshelfSource: Source, Sendable {
             AudiobookshelfResponses.SignInResponse.self,
             try fetcher.request(
                 "login", method: "POST",
-                json: AudiobookshelfResponses.SignInBody(username: username, password: password)))
-        guard let token = signInResult.user.token, !token.isEmpty else {
+                json: AudiobookshelfResponses.SignInBody(username: username, password: password),
+                // 3.x: the token pair in the body instead of only a cookie; 2.x ignores the line.
+                headerLines: ["x-return-tokens": "true"]))
+        let user = signInResult.user
+        guard let token = user.accessToken ?? user.token, !token.isEmpty else {
             throw SourceError.unreadable(identifier, "sign-in without token")
         }
         Diagnostics.step(
-            "Audiobookshelf: signed in as \(signInResult.user.username)", since: nil, area: "Source")
+            "Audiobookshelf: signed in as \(user.username)\(user.refreshToken == nil ? " (permanent token)" : "")",
+            since: nil, area: "Source")
         return AudiobookshelfAccount(
-            server: server, userId: signInResult.user.id, username: signInResult.user.username, token: token,
-            mayFetch: signInResult.user.permissions.download)
+            server: server, userId: user.id, username: user.username, token: token,
+            refreshToken: user.refreshToken, mayFetch: user.permissions.download)
     }
 
     // MARK: - Source

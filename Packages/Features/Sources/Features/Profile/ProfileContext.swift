@@ -43,6 +43,8 @@ public final class ProfileContext {
     public let settings: UserDefaults
     /// Which podcasts notify about new episodes, on the profile's UserDefaults.
     public let notifications: NotificationChoice
+    /// Bookmarks and notes, on the profile's UserDefaults and in its zone.
+    let notebook: Notebook
 
     public init(
         profile: Profile, persistence: ProfileStore, accounts: AccountRegistry, inventory: LibraryService,
@@ -57,6 +59,7 @@ public final class ProfileContext {
         self.cloud = cloud
         self.settings = persistence.settings
         self.notifications = NotificationChoice(persistence: persistence.settings)
+        self.notebook = Notebook(persistence: persistence.settings, cloud: cloud)
     }
 
     /// A profile's context in operation: keychain with prefix, the profile's folder,

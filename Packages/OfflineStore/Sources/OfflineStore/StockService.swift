@@ -44,6 +44,15 @@ public final class StockService {
     private let persistence: KeepStore
     @ObservationIgnored private var tasks: [TitleID: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastReported: [TitleID: ContinuousClock.Instant] = [:]
+    /// The last download in line. One at a time (Fable 23.12.): "keep up to volume 8" used to
+    /// start eight fetches at once, each a few kB/s through the tunnel, and none finished.
+    @ObservationIgnored private var queueTail: Task<Void, Never>?
+    /// Failed downloads in this program run: resuming stops after ``resumeLimit``, instead of
+    /// fetching a missing file again at every network change.
+    @ObservationIgnored private var failures: [TitleID: Int] = [:]
+    public static let resumeLimit = 3
+    /// The reason of an entry that waits for Wi-Fi and has not started yet.
+    public static let waitsForWiFi = "wartet-auf-wlan"
     /// Data packages being fetched right now — not twice.
     @ObservationIgnored private var packagesInFlight: Set<TitleID> = []
 
@@ -125,8 +134,13 @@ public final class StockService {
         let expected = title.size
         // `self` strongly: The service lives as long as the shell, the task as long as the
         // fetch — that is no cycle, and a main-actor object is `Sendable`.
-        tasks[identifier] = Task {
+        let previous = queueTail
+        let task = Task {
+            await previous?.value
+            let time = BackgroundTime("Stock \(identifier.description)")
+            defer { time.end() }
             do {
+                try Task.checkCancellation()
                 let (files, bytes) = try await StockService.fetch(
                     content, headerLines: headerLines, transport: transport, to: folder, expected: expected
                 ) { bytes, fraction in
@@ -139,9 +153,29 @@ public final class StockService {
                 Diagnostics.network.error(
                     "Stock: \(identifier.description, privacy: .public) not fetched: \(String(describing: error), privacy: .public)"
                 )
+                failures[identifier, default: 0] += 1
                 disruption(identifier, String(describing: error))
             }
         }
+        tasks[identifier] = task
+        queueTail = task
+    }
+
+    /// Whether an interrupted download may start again by itself — not after
+    /// ``resumeLimit`` failures in this run; a tap in the storage view always may.
+    public func mayResume(_ identifier: TitleID) -> Bool {
+        (failures[identifier] ?? 0) < StockService.resumeLimit
+    }
+
+    /// On mobile data with "Preload only at home": the entry is there, the download waits
+    /// as interrupted with ``waitsForWiFi`` and starts with the next Wi-Fi like any resume.
+    public func keepLater(_ title: Title) {
+        let identifier = title.identifier
+        guard entries[identifier] == nil else { return }
+        entries[identifier] = KeptItem(
+            identifier: identifier, name: title.name, kind: title.kind, since: Date(), size: 0,
+            state: .disrupted(StockService.waitsForWiFi), files: [], title: title)
+        secure()
     }
 
     /// The kept titles as they appear on the shelf without a catalog: from their data
@@ -222,6 +256,7 @@ public final class StockService {
     }
 
     private func finish(_ identifier: TitleID, files: [String], bytes: Int64) {
+        failures[identifier] = nil
         tasks[identifier] = nil
         progresses[identifier] = nil
         lastReported[identifier] = nil
@@ -277,10 +312,15 @@ public final class StockService {
                 if let present = try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize, present > 0 {
                     sum += Int64(present)
                 } else {
+                    // Via `.teil`: a page cut off mid-write (app killed, tunnel gone) used to lie
+                    // there with a size above zero and counted as fetched - a broken page for good.
+                    let teil = target.appendingPathExtension("teil")
                     sum += try await FileFetcher.fetch(
-                        page(i), headerLines: headerLines, transport: transport, to: target,
+                        page(i), headerLines: headerLines, transport: transport, to: teil,
                         rangeCapable: false
                     ) { _ in }
+                    try? FileManager.default.removeItem(at: target)
+                    try FileManager.default.moveItem(at: teil, to: target)
                 }
                 names.append(name)
                 progress(sum, Double(i) / Double(max(count, 1)))

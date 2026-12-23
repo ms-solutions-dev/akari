@@ -41,6 +41,36 @@ struct ConflictRuleTests {
         #expect(ConflictRule.decide(local: here, server: there) == .take(there, supply: false))
     }
 
+    @Test("Long volume: 14 pages apart is not the same state — the newer one here is supplied")
+    func longVolumeNotEqual() {
+        let here = ReadingState(
+            position: .page(951, from: 1_440), timestamp: Date(timeIntervalSince1970: 1_000_000))
+        let there = ReadingState(
+            position: .page(937, from: 1_440), timestamp: Date(timeIntervalSince1970: 999_000))
+        #expect(!ConflictRule.equal(here, there))
+        #expect(ConflictRule.decide(local: here, server: there) == .take(here, supply: true))
+        let nextPage = ReadingState(
+            position: .page(938, from: 1_440), timestamp: Date(timeIntervalSince1970: 999_000))
+        #expect(ConflictRule.equal(nextPage, there), "one page is still the same spot")
+    }
+
+    @Test("Long audiobook: a minute apart counts, three seconds do not")
+    func longAudiobook() {
+        let hours30: TimeInterval = 30 * 3600
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        let a = ReadingState(position: .second(50_000, from: hours30), timestamp: t)
+        #expect(!ConflictRule.equal(a, ReadingState(position: .second(50_060, from: hours30), timestamp: t)))
+        #expect(ConflictRule.equal(a, ReadingState(position: .second(50_003, from: hours30), timestamp: t)))
+    }
+
+    @Test("Grimmory's rounded fraction against Komga's page: still one percent for short titles")
+    func roundedFraction() {
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        let page = ReadingState(position: .page(40, from: 200), timestamp: t)
+        #expect(ConflictRule.equal(page, ReadingState(position: .fraction(0.205), timestamp: t)))
+        #expect(!ConflictRule.equal(page, ReadingState(position: .fraction(0.22), timestamp: t)))
+    }
+
     @Test("Read further here, server carries our own old state: forward silently")
     func forwardSilently() {
         let own = state(40, before: 600)

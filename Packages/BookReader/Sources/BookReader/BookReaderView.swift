@@ -27,6 +27,10 @@ public struct BookReaderView: View {
     @State private var hudClock = 0
     @State private var menuOpen = false
     @State private var sheet: Sheet?
+    /// The bookmark just set: "Note" stays offered for a few seconds (2A).
+    @State private var fresh: UUID?
+    @State private var noting: UUID?
+    @State private var noteText = ""
     /// The term from "In the book" - its sheet only appears once "In the book" is closed.
     @State private var nextHit: Glossary.Item?
     /// The height of the term sheet on iPhone - small until the list or the map make it large.
@@ -47,6 +51,7 @@ public struct BookReaderView: View {
     /// The window size - for the column count when only the size class changes.
     @State private var window: CGSize = .zero
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var schema
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.horizontalSizeClass) private var width
@@ -57,7 +62,7 @@ public struct BookReaderView: View {
     static let hudDuration: Duration = .seconds(3)
 
     private enum Sheet: String, Identifiable {
-        case aa, content = "inhalt", search = "suche", inBook = "imBuch"
+        case aa, content = "inhalt", search = "suche", inBook = "imBuch", bookmarks = "lesezeichen"
         var id: String { rawValue }
     }
 
@@ -156,7 +161,9 @@ public struct BookReaderView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             controller.saveState()
+            ScreenLight.restore()
         }
+        .onChange(of: scenePhase) { _, new in if new == .background { ScreenLight.restore() } }
         .task { await controller.open(dark: schema == .dark) }
         .task(id: hudClock) {
             guard hud, !menuOpen, sheet == nil else { return }
@@ -192,6 +199,9 @@ public struct BookReaderView: View {
                 sheet = .aa
             }
         #endif
+        .noteAlert(isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), text: $noteText) {
+            if let noting { book.bookmarks?.setNote(noting, noteText) }
+        }
         .sheet(
             item: $sheet,
             onDismiss: sheetDismissed
@@ -221,6 +231,18 @@ public struct BookReaderView: View {
                         self.sheet = nil
                     }
                     .presentationDetents([.large])
+                case .bookmarks:
+                    if let bridge = book.bookmarks {
+                        BookmarkList(
+                            lines: bridge.list().map { BookmarkLine(id: $0.id, label: $0.label, note: $0.note) },
+                            go: { id in
+                                if let mark = bridge.list().first(where: { $0.id == id }) {
+                                    controller.show(mark.position)
+                                }
+                            },
+                            setNote: { id, text in bridge.setNote(id, text) },
+                            remove: { id in bridge.remove(id) })
+                    }
                 }
             }
             // In the profile theme, not fixed to ink: otherwise a green sheet lay over a book in the
@@ -346,6 +368,13 @@ public struct BookReaderView: View {
                 Text(app: "book.opens")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                // A large book through the tunnel can take a while to open: there must be a way out.
+                Button {
+                    dismiss()
+                } label: {
+                    Text(app: "action.cancel")
+                }
+                .padding(.top, 8)
             }
         case .failure:
             VStack(spacing: 12) {
@@ -355,6 +384,14 @@ public struct BookReaderView: View {
                 Text(app: "book.notOpened")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
+                if let reload = book.reload {
+                    Button {
+                        reload()
+                    } label: {
+                        Text(app: "book.reload")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 Button {
                     dismiss()
                 } label: {
@@ -478,6 +515,34 @@ public struct BookReaderView: View {
                 }
                 .accessibilityLabel(Text(app: "book.aa"))
             }
+            if let bridge = book.bookmarks {
+                let marked = bridge.list().contains { mark in
+                    switch mark.position {
+                    case .page(let n, _): controller.isPdf && n == controller.page
+                    case .position(_, let f): abs(f - controller.fraction) < 0.005
+                    default: false
+                    }
+                }
+                Button {
+                    Task {
+                        guard let position = await controller.currentPosition() else { return }
+                        if let mark = bridge.toggle(position, controller.placeName) {
+                            Haptics.success()
+                            withAnimation(Motion.calm(calm)) { fresh = mark.id }
+                        } else {
+                            Haptics.selection()
+                            fresh = nil
+                        }
+                        showHud()
+                    }
+                } label: {
+                    Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: TapTarget.atLeast, height: TapTarget.atLeast)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(app: marked ? "bookmarks.remove" : "bookmarks.add"))
+            }
             menu
         }
         .padding(.horizontal, 8)
@@ -501,6 +566,13 @@ public struct BookReaderView: View {
                 Label(app: "book.inBook", systemImage: "person.text.rectangle")
             }
             .disabled(controller.isPdf)
+            if book.bookmarks != nil {
+                Button {
+                    sheet = .bookmarks
+                } label: {
+                    Label(app: "bookmarks.title", systemImage: "bookmark")
+                }
+            }
             Button {
                 controller.jump(fraction: 0)
             } label: {
@@ -537,6 +609,24 @@ public struct BookReaderView: View {
         let targetPage =
             dragging.map { max(Int((Double(controller.count) * $0).rounded()), 1) } ?? controller.page
         return VStack(spacing: 4) {
+            if let fresh {
+                Button {
+                    noteText = ""
+                    noting = fresh
+                    self.fresh = nil
+                } label: {
+                    Label(app: "bookmarks.note", systemImage: "square.and.pencil")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(.secondary.opacity(0.2), in: Capsule())
+                }
+                .transition(.opacity)
+                .task(id: fresh) {
+                    try? await Task.sleep(for: .seconds(5))
+                    if self.fresh == fresh { withAnimation(Motion.calm(calm)) { self.fresh = nil } }
+                }
+            }
             Text(verbatim: Wording.phrase("book.pageOf", targetPage, controller.count))
                 .font(.subheadline.weight(.semibold).monospacedDigit())
             HStack(spacing: 6) {

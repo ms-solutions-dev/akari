@@ -28,6 +28,12 @@ public struct ReaderBook: Identifiable, Sendable {
     public let continuation: Continuation?
     /// "To the series" in the menu and at the end; `nil` without a series.
     public let toSeries: (@MainActor @Sendable () -> Void)?
+    /// "Load again" on a file that does not open - `nil` for a kept book.
+    public let reload: (@MainActor @Sendable () -> Void)?
+    /// "Load the next volumes?" on the end sheet - `nil` when there is nothing to offer.
+    public let ahead: AheadOffer?
+    /// The title's bookmarks - `nil` where the app keeps none.
+    public let bookmarks: BookmarkBridge?
 
     /// The suggestion on the end-of-book sheet.
     public struct Continuation: Sendable {
@@ -54,7 +60,9 @@ public struct ReaderBook: Identifiable, Sendable {
         keep: Bool = false,
         report: @escaping @MainActor @Sendable (ReadingState.Position, Bool) -> Void = { _, _ in },
         requestKeep: @escaping @MainActor @Sendable () -> Void = {}, continuation: Continuation? = nil,
-        toSeries: (@MainActor @Sendable () -> Void)? = nil
+        toSeries: (@MainActor @Sendable () -> Void)? = nil,
+        reload: (@MainActor @Sendable () -> Void)? = nil, ahead: AheadOffer? = nil,
+        bookmarks: BookmarkBridge? = nil
     ) {
         self.id = id
         self.name = name
@@ -66,5 +74,8 @@ public struct ReaderBook: Identifiable, Sendable {
         self.requestKeep = requestKeep
         self.continuation = continuation
         self.toSeries = toSeries
+        self.reload = reload
+        self.ahead = ahead
+        self.bookmarks = bookmarks
     }
 }

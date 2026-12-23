@@ -100,4 +100,39 @@ final class StripState {
         page = new
         fraction = 0
     }
+
+    // MARK: - New layout (two fingers, late measures)
+
+    /// The layout whose scroll offsets are trusted.
+    private var trusted: StripLayout?
+    /// A new layout seen in a scroll report, and since when — the way out if the re-anchoring
+    /// scroll never lands exactly (the finger was faster).
+    private var candidate: (layout: StripLayout, since: Double)?
+
+    /// How long a new layout may report offsets that do not fit before they count anyway.
+    static let patience: Double = 0.5
+
+    /// Whether a scroll report may move the saved spot.
+    ///
+    /// **Why:** when the width changes, SwiftUI reports the old point offset already with the
+    /// new layout — at 50 % width the same offset lies twice as deep in the volume. Taken as
+    /// is, the spot jumped hundreds of pages and the re-anchoring then scrolled to exactly that
+    /// wrong page (device test 23.12.: "pinching jumps 100 pages ahead", a webtoon of 1,440
+    /// pages). So after a change of layout an offset counts only once it fits the saved spot
+    /// in the new layout — that is the re-anchoring having landed.
+    func trusts(_ layout: StripLayout, offset: CGFloat, now: Double) -> Bool {
+        guard let trusted else {
+            self.trusted = layout
+            return true
+        }
+        if layout == trusted { return true }
+        let expected = layout.point(page: page, fraction: fraction) - indent
+        if candidate?.layout != layout { candidate = (layout, now) }
+        guard abs(offset - expected) <= 2 || now - (candidate?.since ?? now) > Self.patience else {
+            return false
+        }
+        self.trusted = layout
+        candidate = nil
+        return true
+    }
 }

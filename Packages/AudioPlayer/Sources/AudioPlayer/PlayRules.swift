@@ -79,6 +79,28 @@ public enum PlayRules {
     }
 }
 
+extension PlayRules {
+    /// The last seconds before the sleep timer, in which the voice fades.
+    public static let fadeSpan: TimeInterval = 30
+    /// The volume at the very end of the fade - not zero, so the last sentence stays audible.
+    public static let fadeFloor: Float = 0.15
+    /// What one "+10 min" (button, shake) adds.
+    public static let sleepExtension: TimeInterval = 10 * 60
+
+    /// The volume for the seconds left before the sleep timer: full until ``fadeSpan``,
+    /// then down to ``fadeFloor``.
+    public static func fadeVolume(remaining: TimeInterval) -> Float {
+        guard remaining < fadeSpan else { return 1 }
+        let f = Float(max(remaining, 0) / fadeSpan)
+        return fadeFloor + (1 - fadeFloor) * f
+    }
+
+    /// The end of the chapter after the one that ends at `end` - for "+ one chapter".
+    public static func chapterEnd(after end: TimeInterval, in volume: AudioManifest) -> TimeInterval {
+        volume.chapter.first { $0.end > end + 0.5 }?.end ?? volume.duration
+    }
+}
+
 /// The sleep timer: minutes or the end of the chapter.
 public enum SleepTimer: Hashable, Sendable, Codable {
     case minutes(Int)
@@ -117,6 +139,11 @@ public final class PlayDefaults {
         }
     }
 
+    /// Let the voice fade over the last half minute before the sleep timer.
+    public var fade: Bool { didSet { persistence.set(fade, forKey: PlayDefaults.prefix + "ausblenden") } }
+    /// Shaking the phone while the timer runs gives ten minutes more.
+    public var shake: Bool { didSet { persistence.set(shake, forKey: PlayDefaults.prefix + "schuetteln") } }
+
     public static let jumpDistances = [10, 15, 30, 45, 60]
     private let persistence: UserDefaults
     private static let prefix = "spieler."
@@ -126,6 +153,8 @@ public final class PlayDefaults {
         jumpForward = persistence.object(forKey: PlayDefaults.prefix + "sprungVor") as? Int ?? 30
         jumpBack = persistence.object(forKey: PlayDefaults.prefix + "sprungZurueck") as? Int ?? 15
         tempo = persistence.object(forKey: PlayDefaults.prefix + "tempo") as? Double ?? 1.0
+        fade = persistence.object(forKey: PlayDefaults.prefix + "ausblenden") as? Bool ?? true
+        shake = persistence.object(forKey: PlayDefaults.prefix + "schuetteln") as? Bool ?? true
         sleep = (persistence.data(forKey: PlayDefaults.prefix + "schlaf")).flatMap {
             try? JSONDecoder().decode(SleepTimer.self, from: $0)
         }

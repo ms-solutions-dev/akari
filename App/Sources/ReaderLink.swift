@@ -26,6 +26,6 @@ extension BookJob {
                     kind: $0.kind == .nextVolume ? .nextVolume : .saved, name: $0.name,
                     subline: $0.subline, open: $0.open)
             },
-            toSeries: toSeries)
+            toSeries: toSeries, reload: reload, ahead: ahead, bookmarks: bookmarks)
     }
 }

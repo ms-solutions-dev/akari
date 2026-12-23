@@ -1,6 +1,7 @@
 import AccountsKit
 import Bedrock
 import Library
+import ReadingProgress
 import Metadata
 import OfflineStore
 import SourcesKit
@@ -221,7 +222,8 @@ struct SearchSavedTests {
             persistence: LibraryStore(
                 folder: FileManager.default.temporaryDirectory.appending(
                     path: "features-\(UUID().uuidString)")),
-            savedList: SavedList(persistence: defaults, cloud: nil), settings: defaults
+            savedList: SavedList(persistence: defaults, cloud: nil), settings: defaults,
+            queue: Queue(folder: nil)
         ) { sources }
         await service.refresh()
         // Books are bundled: "holmes" hits the series, not two titles.

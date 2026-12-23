@@ -37,6 +37,8 @@ struct AudiobookStarter {
     let transport: @Sendable (Provider) -> any Transport
     /// The long edge of the cover for the lock screen, in pixels.
     let coverEdge: Int
+    /// Where the bookmarks live; `nil` in tests.
+    var notebook: Notebook? = nil
 
     /// The edge for 600 pt: the sheet passes its scale, the core takes the device's (without
     /// a window UIKit reports 0, and then 3 applies, as on every iPhone since the X).
@@ -80,9 +82,10 @@ struct AudiobookStarter {
             let target = Target.series(series.identifier)
             toSeries = { reader.jump(to: target) }
         }
-        let audiobook = Audiobook(
+        var audiobook = Audiobook(
             id: identifier.description, name: title.name, subline: title.authors.first,
             narrator: title.narrator.first, volume: volume, headerLines: headerLines,
+            freshHeaderLines: { [source] in source.headerLines() },
             transport: imageTransport,
             start: second,
             image: {
@@ -94,6 +97,7 @@ struct AudiobookStarter {
                 reporter.report(.second(second, from: duration), for: identifier, completed: done)
             },
             toSeries: toSeries)
+        audiobook.bookmarks = notebook?.bridge(for: title)
         try await player.load(audiobook)
         reader.ongoing = title
     }

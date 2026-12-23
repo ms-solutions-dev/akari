@@ -1,4 +1,5 @@
 import DesignSystem
+import SourcesKit
 import SwiftUI
 
 /// The sheet after the last page: "Volume finished", the next volume as
@@ -8,9 +9,12 @@ struct VolumeEndSheet: View {
 
     let volume: Reader
     let next: Reader?
+    /// "Load the next 3 volumes? 1.1 GB" (variant 3C) - asked where the wish arises.
+    let offer: AheadOffer?
     let toSeries: (() -> Void)?
     let proceed: (Reader) -> Void
     let dismiss: () -> Void
+    @State private var answered = false
 
     var body: some View {
         VStack(spacing: 28) {
@@ -42,6 +46,10 @@ struct VolumeEndSheet: View {
                     }
                     .buttonStyle(.primary)
                 }
+                if let offer, !answered {
+                    AheadCard(offer) { answered = true }
+                        .frame(maxWidth: 320)
+                }
                 if let toSeries {
                     Button {
                         dismiss()
@@ -68,5 +76,25 @@ struct VolumeEndSheet: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
+    }
+}
+
+
+extension AheadCard {
+    /// The card for an ``AheadOffer``, with the comic reader's wording.
+    init(_ offer: AheadOffer, answered: @escaping () -> Void) {
+        var parts: [String] = []
+        if offer.bytes > 0 { parts.append(offer.bytes.formatted(.byteCount(style: .file))) }
+        if offer.waitsForWiFi { parts.append(String(localized: "reader.ahead.wifi", bundle: .main)) }
+        self.init(
+            question: Wording.phrase("reader.ahead.question", offer.count), details: parts.joined(separator: " · "),
+            load: {
+                offer.accept()
+                answered()
+            },
+            notNow: {
+                offer.decline()
+                answered()
+            })
     }
 }

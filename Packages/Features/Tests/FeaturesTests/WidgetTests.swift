@@ -1,5 +1,6 @@
 import Foundation
 import Library
+import ReadingProgress
 import OfflineStore
 import SourcesKit
 import SourcesKitMocks
@@ -16,7 +17,7 @@ struct WidgetTests {
         let persistence = LibraryStore(
             folder: FileManager.default.temporaryDirectory.appending(path: "widget-\(UUID().uuidString)"))
         let sources = MockShelf.base()
-        let inventory = LibraryService(persistence: persistence) { sources }
+        let inventory = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
         await inventory.refresh()
         return inventory.shelf
     }

@@ -103,6 +103,41 @@ struct StockServiceTests {
         #expect(service.files(book.identifier) == nil)
     }
 
+    @Test("After three failures in a run the download no longer starts by itself")
+    func resumeLimit() async throws {
+        let persistence = persistence()
+        defer { try? FileManager.default.removeItem(at: persistence.folder) }
+        let source = MockShelf.grimmoryReadOnly()
+        let book = try await source.library().title[2]
+        let t = MockTransport()
+        t.answer("GET", "/api/v1/books/\(book.identifier.id)/content", with: .init(status: 404, data: Data()))
+        let service = StockService(persistence: persistence)
+        for round in 1...StockService.resumeLimit {
+            #expect(service.mayResume(book.identifier), "round \(round)")
+            service.requestKeep(book, source: source, transport: t)
+            await waitUntilDone(service, book.identifier)
+        }
+        #expect(service.interrupted == [book.identifier])
+        #expect(!service.mayResume(book.identifier))
+    }
+
+    @Test("On mobile data the entry waits for Wi-Fi without a request, and counts as interrupted")
+    func keepLater() async throws {
+        let persistence = persistence()
+        defer { try? FileManager.default.removeItem(at: persistence.folder) }
+        let source = MockShelf.grimmoryReadOnly()
+        let book = try await source.library().title[2]
+        let service = StockService(persistence: persistence)
+        service.keepLater(book)
+        guard case .disrupted(StockService.waitsForWiFi) = service.entry(book.identifier)?.state else {
+            Issue.record("waiting entry expected")
+            return
+        }
+        #expect(service.interrupted == [book.identifier])
+        #expect(service.mayResume(book.identifier))
+        #expect(service.completed.isEmpty)
+    }
+
     /// A short volume with three tracks — the mock has 634, which would be too much disk
     /// for a test.
     private func volume(_ title: Title, tracks: Int = 3, size: Int64? = 1_000) -> AudioManifest {

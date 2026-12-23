@@ -13,7 +13,11 @@ enum AudiobookshelfResponses {
     struct User: Decodable, Sendable {
         let id: String
         let username: String
+        /// The permanent token of 2.x — 3.x sends the pair below instead.
         let token: String?
+        /// Only with `x-return-tokens: true` (sign-in, refresh) from 3.x.
+        let accessToken: String?
+        let refreshToken: String?
         let mediaProgress: [Progress]
         let permissions: Permissions
 

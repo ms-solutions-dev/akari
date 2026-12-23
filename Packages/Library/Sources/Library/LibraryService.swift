@@ -974,7 +974,14 @@ public final class LibraryService {
             // — the reader otherwise stood black with a spinner for up to 60 s.
             reachable = false
         } catch {
-            reachable = SourceError.from(error, source: identifier.source).final
+            // Only "no state for this title" is an answer. An expired account (401) counted as
+            // reachable without a state: the local state was then sent, failed again, and on the
+            // second device the server's newer state was never even looked at (Fable 23.12.).
+            if case .notFound = SourceError.from(error, source: identifier.source) {
+                reachable = true
+            } else {
+                reachable = false
+            }
         }
         let decision = ConflictRule.decide(
             local: local, server: server, own: queue.own(identifier), reachable: reachable)
@@ -1015,6 +1022,41 @@ public final class LibraryService {
     }
 
     /// Conflict sheet: "Continue there" — the server state holds here.
+    /// Back in the app: only the states of the continue-reading row, fresh from the servers —
+    /// a handful of small fetches instead of the whole catalogue. What the server wins silently
+    /// stands on the shelf (as in ``decide(for:)``); a real conflict is left for opening, where
+    /// the sheet asks. Before, the start page and the widget showed the other device's state only
+    /// after ten minutes or a pull.
+    public func refreshStates(limit: Int = 8) async {
+        let titles = shelf.continueReading.prefix(limit).map(\.title.identifier)
+        await withTaskGroup(of: Void.self) { group in
+            for identifier in titles {
+                group.addTask { _ = await self.decide(for: identifier) }
+            }
+        }
+    }
+
+    /// A reader or player that stayed open while the app was away: did somebody read further
+    /// on another device meanwhile? Only asks, changes nothing — the reader shows a hint
+    /// ("Read elsewhere up to p. 812 · Go there") and the viewer decides (decided 23.12.: a hint,
+    /// no sheet, no silent jump). Without this the open reader kept its old state and wrote
+    /// it up again with a fresh time stamp, and the iPad later took that step back silently.
+    public func furtherElsewhere(for identifier: TitleID) async -> ReadingState? {
+        guard let source = source(identifier.source), let local = shelf.readingState(identifier) else {
+            return nil
+        }
+        let fetched = try? await LibraryService.withDeadline(LibraryService.standFrist) {
+            try await source.progress(identifier)
+        }
+        guard let server = fetched ?? nil else { return nil }
+        if case .question(_, let there) = ConflictRule.decide(
+            local: local, server: server, own: queue.own(identifier))
+        {
+            return there
+        }
+        return nil
+    }
+
     public func adopt(_ state: ReadingState, for identifier: TitleID) {
         setState(state, for: identifier)
         queue.remove(identifier)
@@ -1033,14 +1075,16 @@ public final class LibraryService {
     /// Resubmits what was written without network — one after the other, with
     /// stale protection: if the server meanwhile carries a newer, different state, that
     /// one holds and the pending one drops. Definitive refusals (404, 403) clear
-    /// the entry, everything else stays until the next attempt.
+    /// the entry, everything else stays until the next attempt. A source that fails is
+    /// skipped for the rest of the round — the entries of the other servers still go out.
     public func supply() async {
         guard !suppliesPending, !queue.empty else { return }
         suppliesPending = true
         defer { suppliesPending = false }
         var arrived = 0
         defer { if arrived > 0 { supplied = (arrived, Date()) } }
-        for entry in queue.all {
+        var blocked: Set<SourceID> = []
+        for entry in queue.all where !blocked.contains(entry.identifier.source) {
             guard let source = source(entry.identifier.source) else { continue }
             do {
                 if let state = entry.state, let server = try await source.progress(entry.identifier),
@@ -1064,13 +1108,15 @@ public final class LibraryService {
                     "Progress: \(entry.identifier.id) delivered late", since: nil, area: "Progress")
             } catch {
                 let failure = SourceError.from(error, source: entry.identifier.source)
-                if failure.final {
+                if failure.dropsPendingWrite {
                     queue.remove(entry.identifier)
                     Diagnostics.network.error(
                         "Progress: \(entry.identifier.description, privacy: .public) discarded: \(String(describing: failure), privacy: .public)"
                     )
                 } else {
-                    break
+                    // Network gone, server disrupted or account expired: the same wall for every
+                    // further entry of this source — but not for the others.
+                    blocked.insert(entry.identifier.source)
                 }
             }
         }
@@ -1111,19 +1157,26 @@ public final class LibraryService {
         let previously = readingState(identifier)
         setState(state, for: identifier)
         queue.save(own: state, for: identifier)
+        // Write-ahead: into the queue before it goes out. Killed mid-write (tunnel, jetsam),
+        // the next refresh used to lay the server's older state over it; now the queue keeps it.
+        queue.spot(state, for: identifier)
+        /// Writes overlap (the reader reports every two seconds): only the entry that is still
+        /// this state may be cleared, a newer one stays.
+        let stillMine = { [queue] in queue.pending(identifier).map { $0.state == state } ?? false }
         do {
             try await action(source)
-            queue.remove(identifier)
+            if stillMine() { queue.remove(identifier) }
         } catch {
             let failure = SourceError.from(error, source: identifier.source)
-            guard failure.final else {
-                // No network: the state stays here and goes there later.
-                queue.spot(state, for: identifier)
+            guard failure.dropsPendingWrite else {
+                // No network or an expired account: the state stays queued and goes there later.
                 pending = queue.all.count
                 enqueueStore(identifier.source, statesOnly: true)
                 return
             }
-            setState(previously, for: identifier)
+            if stillMine() { queue.remove(identifier) }
+            // An older write failing late must not roll back a newer state.
+            if readingState(identifier) == state { setState(previously, for: identifier) }
             throw failure
         }
         pending = queue.all.count

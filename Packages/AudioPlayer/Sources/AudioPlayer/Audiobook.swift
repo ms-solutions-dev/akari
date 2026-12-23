@@ -16,7 +16,9 @@ public struct Audiobook: Identifiable, Sendable {
     public let subline: String?
     public let narrator: String?
     public let volume: AudioManifest
-    public let headerLines: [String: String]
+    /// Read again for every request: an Audiobookshelf 3 token lasts an hour, a book longer.
+    public let freshHeaderLines: @Sendable () -> [String: String]
+    public var headerLines: [String: String] { freshHeaderLines() }
     public let transport: any Transport
     /// Where to continue, in seconds.
     public let start: TimeInterval
@@ -25,10 +27,14 @@ public struct Audiobook: Identifiable, Sendable {
     public let report: @MainActor @Sendable (_ second: TimeInterval, _ completed: Bool) -> Void
     /// "To the series" - `nil` without a series.
     public let toSeries: (@MainActor @Sendable () -> Void)?
+    /// The title's bookmarks - `nil` where the app keeps none.
+    public var bookmarks: BookmarkBridge?
 
     public init(
         id: String, name: String, subline: String? = nil, narrator: String? = nil, volume: AudioManifest,
-        headerLines: [String: String] = [:], transport: any Transport = URLSession.shared,
+        headerLines: [String: String] = [:],
+        freshHeaderLines: (@Sendable () -> [String: String])? = nil,
+        transport: any Transport = URLSession.shared,
         start: TimeInterval = 0,
         image: @escaping @Sendable () async -> CGImage? = { nil },
         report: @escaping @MainActor @Sendable (TimeInterval, Bool) -> Void = { _, _ in },
@@ -39,7 +45,7 @@ public struct Audiobook: Identifiable, Sendable {
         self.subline = subline
         self.narrator = narrator
         self.volume = volume
-        self.headerLines = headerLines
+        self.freshHeaderLines = freshHeaderLines ?? { headerLines }
         self.transport = transport
         self.start = min(max(start, 0), max(volume.duration, 0))
         self.image = image

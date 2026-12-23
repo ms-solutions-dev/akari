@@ -41,11 +41,34 @@ public enum Resolution: Sendable, Equatable {
 /// ahead. If the server is *behind* and also newer (somebody reset the state), the
 /// server wins: it is the truth, and a reset is intentional.
 ///
-/// **The tolerance:** one percent. Grimmory rounds the fraction, Komga counts pages; a
-/// state that differs by half a page is the same state.
+/// **The tolerance:** one percent at most — and never more than one page or five seconds.
+/// Grimmory rounds the fraction, Komga counts pages; a state that differs by half a page is
+/// the same state. A flat percent was too coarse for long titles: at 1,440 pages it swallowed
+/// 14 pages, at 30 hours 18 minutes, and the server's older state won over a newer one here
+/// (device test 23.12.: "the reading state lags behind").
 public enum ConflictRule {
 
     public static let tolerance = 0.01
+    /// The smallest step that still counts as moving on, in the units of the title.
+    static let pageStep = 1.0
+    static let secondStep: TimeInterval = 5
+
+    /// The tolerance for these two states: one percent, capped at one page or five seconds
+    /// where either state knows the length of the title.
+    public static func tolerance(_ a: ReadingState, _ b: ReadingState) -> Double {
+        var result = tolerance
+        for state in [a, b] {
+            switch state.position {
+            case .page(_, let from) where from > 0:
+                result = min(result, pageStep / Double(from))
+            case .second(_, let from) where from > 0:
+                result = min(result, secondStep / from)
+            default:
+                break
+            }
+        }
+        return result
+    }
 
     /// - Parameters:
     ///   - local: what this device knows, from the shelf, including what is still pending
@@ -79,7 +102,9 @@ public enum ConflictRule {
                 // Newer here, forward or back: supply it silently.
                 return .take(local, supply: true)
             }
-            if server.fraction > local.fraction + tolerance || (server.completed && !local.completed) {
+            if server.fraction > local.fraction + tolerance(server, local)
+                || (server.completed && !local.completed)
+            {
                 return .question(here: local, there: server)
             }
             return .take(server, supply: false)
@@ -88,6 +113,7 @@ public enum ConflictRule {
 
     /// The same state, within the tolerance.
     public static func equal(_ a: ReadingState, _ b: ReadingState) -> Bool {
-        abs(a.fraction - b.fraction) <= tolerance && a.completed == b.completed
+        // A hair over the step: Komga's 937/1440 and Grimmory's rounded 0.6507 are the same page.
+        abs(a.fraction - b.fraction) <= tolerance(a, b) * 1.0001 && a.completed == b.completed
     }
 }

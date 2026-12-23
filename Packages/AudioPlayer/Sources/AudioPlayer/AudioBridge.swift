@@ -20,7 +20,7 @@ public final class AudioBridge: @unchecked Sendable {
     private let queue = DispatchQueue(label: "akari.tonbruecke")
     private let lock = NSLock()
     private var tracks: [URL] = []
-    private let headerLines: [String: String]
+    private let headerLines: @Sendable () -> [String: String]
     private let transport: any Transport
     public private(set) var port: UInt16 = 0
 
@@ -28,8 +28,14 @@ public final class AudioBridge: @unchecked Sendable {
         case noConnection
     }
 
-    public init(headerLines: [String: String], transport: any Transport) throws {
-        self.headerLines = headerLines
+    public convenience init(headerLines: [String: String], transport: any Transport) throws {
+        try self.init(freshHeaderLines: { headerLines }, transport: transport)
+    }
+
+    /// - Parameter freshHeaderLines: read for every forwarded request, so that a renewed
+    ///   token reaches the player in the middle of a book.
+    public init(freshHeaderLines: @escaping @Sendable () -> [String: String], transport: any Transport) throws {
+        self.headerLines = freshHeaderLines
         self.transport = transport
         let parameter = NWParameters.tcp
         parameter.requiredInterfaceType = .loopback
@@ -129,7 +135,7 @@ public final class AudioBridge: @unchecked Sendable {
             return
         }
         var top = URLRequest(url: target)
-        for (name, value) in headerLines { top.setValue(value, forHTTPHeaderField: name) }
+        for (name, value) in headerLines() { top.setValue(value, forHTTPHeaderField: name) }
         // HEAD: the size from a one-byte request, without fetching the body.
         top.setValue(method == "HEAD" ? "bytes=0-0" : area, forHTTPHeaderField: "Range")
         do {

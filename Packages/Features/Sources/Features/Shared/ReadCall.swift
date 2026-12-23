@@ -22,9 +22,37 @@ final class ReadCall {
     /// The title whose file should be shared; the shell shows the share sheet.
     var titleToShare: Title?
 
-    func open(_ title: Title) {
+    /// Where the title should open instead of its reading state - a bookmark from the
+    /// notebook. Taken once by the reader's sheet (``take(_:)``).
+    private(set) var at: (title: TitleID, position: ReadingState.Position)?
+
+    func open(_ title: Title, at position: ReadingState.Position? = nil) {
         Haptics.selection()
+        at = position.map { (title.identifier, $0) }
         self.title = title
+    }
+
+    /// A title to open once the sheet above the shell (the account sheet) has closed: a
+    /// full-screen reader cannot come up while another sheet is presented.
+    var queued: (title: Title, at: ReadingState.Position?)?
+
+    /// From inside a sheet: close it first, then open.
+    func openAfterClosing(_ title: Title, at position: ReadingState.Position? = nil) {
+        queued = (title, position)
+    }
+
+    /// Called by the sheet once it is gone.
+    func openQueued() {
+        guard let queued else { return }
+        self.queued = nil
+        open(queued.title, at: queued.at)
+    }
+
+    /// The bookmark's place for this title, once - a later opening reads from the state again.
+    func take(_ identifier: TitleID) -> ReadingState? {
+        guard let at, at.title == identifier else { return nil }
+        self.at = nil
+        return ReadingState(position: at.position, timestamp: Date())
     }
 
     func jump(to target: Target) {

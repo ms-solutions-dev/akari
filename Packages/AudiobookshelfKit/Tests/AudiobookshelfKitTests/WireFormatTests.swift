@@ -10,7 +10,7 @@ import Testing
     @Test func codingKeys() {
         #expect(
             Set(AudiobookshelfAccount.CodingKeys.allCases.map(\.rawValue)) == [
-                "benutzername", "darfHolen", "nutzerId", "server", "token",
+                "benutzername", "darfHolen", "erneuerung", "nutzerId", "server", "token",
             ])
     }
 

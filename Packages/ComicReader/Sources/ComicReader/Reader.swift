@@ -28,6 +28,10 @@ public struct Reader: Identifiable, Sendable {
     /// Where to continue - 1 if never started; the last page when finished
     /// (then the volume-end spread is one tap away).
     public let startPage: Int
+    /// Places on the scrubber besides the start: bookmarks, another device's page.
+    public var marks: [PageMark] = []
+    /// The title's bookmarks - `nil` where the app keeps none (previews, tests).
+    public var bookmarks: BookmarkBridge?
     /// The volume is entirely on the device - then there is no "Keep volume" toast.
     public let keep: Bool
     /// A page was reached - `completed` if it was the last.

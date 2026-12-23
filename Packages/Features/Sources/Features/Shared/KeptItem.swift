@@ -265,7 +265,11 @@ struct KeepUntilView: View {
 
     var body: some View {
         let volumes = inventory.volumes(series.identifier)
-        let unresolved = volumes.filter { stock.entry($0.identifier)?.done != true }
+        // From where the reader stands: read volumes are not offered again (at volume 20 the
+        // default three used to be volumes 1 to 3).
+        let unresolved = volumes.filter {
+            stock.entry($0.identifier)?.done != true && inventory.readingState($0.identifier)?.completed != true
+        }
         let limit = until ?? min(unresolved.count, 3)
         let chosen = Array(unresolved.prefix(limit))
         let sum = chosen.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
@@ -305,9 +309,15 @@ struct KeepUntilView: View {
             .safeAreaInset(edge: .bottom) {
                 Button {
                     guard let source = inventory.source(series.identifier.source) else { return }
+                    // On mobile data they wait for Wi-Fi, as the footer promises; before they started anyway.
+                    let later = network.reported && !network.route.largeAmountsAcceptable
                     for volume in chosen {
-                        stock.requestKeep(
-                            volume, source: source, transport: transport(series.identifier.source.provider))
+                        if later {
+                            stock.keepLater(volume)
+                        } else {
+                            stock.requestKeep(
+                                volume, source: source, transport: transport(series.identifier.source.provider))
+                        }
                     }
                     Haptics.success()
                     close()

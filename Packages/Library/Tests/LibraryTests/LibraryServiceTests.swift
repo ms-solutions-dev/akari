@@ -9,6 +9,13 @@ import Testing
 
 /// The service against mocks: store first, network after, write optimistically.
 /// Each test gets its own folder and cleans it up.
+///
+/// **Every service gets its own queue in memory (23.12.2026):** with the default `Queue()` all
+/// tests shared the real `Application Support/fortschritt` on disk. A state that
+/// `allRead` or `readStatus` had just queued (Pepper&Carrot 37 read) was on disk at the
+/// moment another test built its service; ``LibraryService/withPending(_:)`` laid it over the
+/// store, the started volume counted as finished, and "continue reading" held 3 instead of 4 —
+/// about one run in six.
 @Suite("Library service")
 @MainActor
 struct LibraryServiceTests {
@@ -25,29 +32,41 @@ struct LibraryServiceTests {
             folder: FileManager.default.temporaryDirectory.appending(path: "bestand-\(UUID().uuidString)"))
     }
 
-    /// Counts how often an observation fires.
+    /// Counts how often an observation fires; `armed` while one is registered and has not fired.
     @MainActor
     private final class Trigger {
         var count = 0
+        var armed = false
     }
 
     /// **The loop:** if only a full genre answer counted as remembered, every
     /// empty one asked anew at once, the answer went into an observed value, the shell rebuilt
     /// and asked again — 100 % CPU at idle. An empty catalog may report at most once
     /// that it has answered.
+    ///
+    /// **Only one observation at a time (23.12.2026):** like a view, a round asks again only after
+    /// its last observation fired. Before, every round registered a new one; when the catalog
+    /// answered later than 60 ms (a busy machine), the one answer fired all rounds still waiting —
+    /// 2–3 "rebuilds" for a single change, about one run in six under load.
     @Test("Empty genres and authors do not keep asking", arguments: ["genres", "autoren"])
     func emptyAnswerRemembered(_ was: String) async throws {
         let persistence = persistence()
         defer { persistence.clearOut() }
-        let service = LibraryService(persistence: persistence) { [] }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { [] }
         // Ten rounds like ten rebuilds of the shell: each asks and checks whether the answer
         // changes the value again. Before the fix every round reported a change.
         let trigger = Trigger()
         for _ in 0..<10 {
-            withObservationTracking {
-                if was == "genres" { _ = service.genres() } else { _ = service.authors() }
-            } onChange: {
-                Task { @MainActor in trigger.count += 1 }
+            if !trigger.armed {
+                trigger.armed = true
+                withObservationTracking {
+                    if was == "genres" { _ = service.genres() } else { _ = service.authors() }
+                } onChange: {
+                    Task { @MainActor in
+                        trigger.count += 1
+                        trigger.armed = false
+                    }
+                }
             }
             try await Task.sleep(for: .milliseconds(60))
         }
@@ -59,7 +78,7 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let register = Register(MockShelf.base())
-        let service = LibraryService(persistence: persistence) { register.sources }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { register.sources }
         await service.refresh()
         let catalog = try #require(service.catalog)
         #expect(try catalog.count(CatalogQuery()) == service.shelf.allTitles.count)
@@ -82,7 +101,7 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let register = Register(MockShelf.base())
-        let service = LibraryService(persistence: persistence) { register.sources }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { register.sources }
         await service.refresh()
         let known = try #require(service.shelf.allTitles.first)
         let fremd = Title(
@@ -110,7 +129,7 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let sources = MockShelf.base()
-        let service = LibraryService(persistence: persistence) { sources }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
         #expect(service.shelf.empty)
         await service.refresh()
         #expect(service.shelf.kinds == [.manga, .book, .audiobook])
@@ -126,11 +145,11 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let first = MockShelf.base()
-        await LibraryService(persistence: persistence) { first }.refresh()
+        await LibraryService(persistence: persistence, queue: Queue(folder: nil)) { first }.refresh()
 
         let second = MockShelf.base()
         second[0].set(network: .unreachable)
-        let service = LibraryService(persistence: persistence) { second }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { second }
         await service.fromStore()
         #expect(service.shelf.kinds == [.manga, .book, .audiobook])
         #expect(service.fromCache)
@@ -147,11 +166,11 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let first = MockShelf.base()
-        let previously = LibraryService(persistence: persistence) { first }
+        let previously = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { first }
         await previously.refresh()
         let keep = try #require(previously.shelf.allTitles.first)
 
-        let service = LibraryService(persistence: persistence) { MockShelf.base() }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { MockShelf.base() }
         // As on launch: the offline store reports its titles before the store is read.
         service.stockTitle = [keep]
         #expect(!service.shelf.empty, "die heruntergeladenen Titel stehen schon da")
@@ -167,7 +186,7 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let register = Register(MockShelf.base())
-        let service = LibraryService(persistence: persistence) { register.sources }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { register.sources }
         await service.refresh()
         let grimmory = register.sources.remove(at: 1)
         await service.refresh()
@@ -180,7 +199,7 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let sources = MockShelf.base()
-        let service = LibraryService(persistence: persistence) { sources }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
         await service.refresh()
         let band48 = try #require(service.shelf.allTitles.first { $0.name == "Pepper&Carrot 38" })
         try await service.set(.read, for: band48.identifier)
@@ -354,7 +373,7 @@ struct LibraryServiceTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let sources = MockShelf.base()
-        let service = LibraryService(persistence: persistence) { sources }
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
         await service.refresh()
         let bookSeries = try #require(service.shelf.allSeries.first { $0.name == "Pepper&Carrot" })
         try await service.allRead(bookSeries.identifier)
@@ -387,7 +406,7 @@ struct LibraryServiceSaveTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let sources = MockShelf.base()
-        let service = LibraryService(persistence: persistence, savedList: savedList()) { sources }
+        let service = LibraryService(persistence: persistence, savedList: savedList(), queue: Queue(folder: nil)) { sources }
         await service.refresh()
         let book = try await sources[1].library().title[2].identifier
         let volume = try await sources[0].library().title[0].identifier
@@ -407,7 +426,7 @@ struct LibraryServiceSaveTests {
         let persistence = persistence()
         defer { persistence.clearOut() }
         let sources = MockShelf.base()
-        let service = LibraryService(persistence: persistence, savedList: savedList()) { sources }
+        let service = LibraryService(persistence: persistence, savedList: savedList(), queue: Queue(folder: nil)) { sources }
         await service.refresh()
         let book = try await sources[1].library().title[2].identifier
         sources[1].set(network: .unreachable)
@@ -427,7 +446,7 @@ struct LibraryServiceSaveTests {
         sources[1].saved = [books[0].identifier]
         let list = savedList()
         list.save(.title(books[1].identifier))
-        let service = LibraryService(persistence: persistence, savedList: list) { sources }
+        let service = LibraryService(persistence: persistence, savedList: list, queue: Queue(folder: nil)) { sources }
         await service.refresh()
         #expect(service.shelf.saved == [.title(books[0].identifier)])
     }
@@ -446,7 +465,8 @@ struct LibraryServiceCollectionsTests {
             persistence: LibraryStore(
                 folder: FileManager.default.temporaryDirectory.appending(path: "bestand-\(UUID().uuidString)")
             ),
-            savedList: SavedList(persistence: defaults, cloud: nil), settings: defaults
+            savedList: SavedList(persistence: defaults, cloud: nil), settings: defaults,
+            queue: Queue(folder: nil)
         ) { sources }
     }
 

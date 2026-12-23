@@ -709,6 +709,59 @@ struct GrimmorySourceTests {
         #expect(withoutMagic(t) == ["GET /api/v1/books/page", "POST /api/v1/auth/refresh"])
     }
 
+    @Test("A refused refresh token is sent once — after that signed out without asking the server")
+    func refusedRefreshNotRepeated() async throws {
+        let t = MockTransport()
+        try t.answer("POST", "/api/v1/auth/refresh", file: "401.json", from: .module)
+        let q = source(t, account: account(flow: now.addingTimeInterval(-10)))
+        let book = TitleID(source: q.identifier, id: "1")
+        await #expect(throws: SourceError.signedOut(q.identifier)) { try await q.title(book) }
+        await #expect(throws: SourceError.signedOut(q.identifier)) { try await q.title(book) }
+        await #expect(throws: SourceError.signedOut(q.identifier)) { try await q.title(book) }
+        // Grimmory locks after five failures for 15 minutes (429) — one is enough to know.
+        #expect(t.paths == ["POST /api/v1/auth/refresh"])
+    }
+
+    @Test("A refused refresh token is stored as empty: the next launch asks nobody")
+    func refusedRefreshSurvivesLaunch() async throws {
+        let t = MockTransport()
+        try t.answer("POST", "/api/v1/auth/refresh", file: "401.json", from: .module)
+        let stored = Mutex<GrimmoryAccess?>(nil)
+        let q = source(t, account: account(flow: now.addingTimeInterval(-10))) { new in
+            stored.withLock { $0 = new }
+        }
+        let book = TitleID(source: q.identifier, id: "1")
+        await #expect(throws: SourceError.signedOut(q.identifier)) { try await q.title(book) }
+        let refused = try #require(stored.withLock { $0 })
+        #expect(refused.refreshToken.isEmpty)
+
+        // The next launch: a new source with what was stored.
+        let later = MockTransport()
+        var next = account(flow: now.addingTimeInterval(-10))
+        next = GrimmoryAccount(
+            server: next.server, userId: 1, username: "leser", displayName: "Alex", mayFetch: true,
+            access: refused)
+        let q2 = source(later, account: next)
+        await #expect(throws: SourceError.signedOut(q2.identifier)) { try await q2.title(book) }
+        #expect(later.paths.isEmpty, "no request with a token known to be dead")
+    }
+
+    @Test("The new pair is handed over for storing before the first fetch uses it")
+    func storedBeforeUse() async throws {
+        let t = MockTransport()
+        t.answer(
+            "POST", "/api/v1/auth/refresh",
+            with: .json(
+                #"{"accessToken":"neu","refreshToken":"frisch2","expires":7200,"isDefaultPassword":false}"#))
+        try t.answer("GET", "/api/v1/app/books/1", file: "app-book.json", from: .module)
+        let seenAtStore = Mutex<[Int]>([])
+        let q = source(t, account: account(flow: now.addingTimeInterval(-10))) { _ in
+            seenAtStore.withLock { $0.append(t.requests.count) }
+        }
+        _ = try await q.title(TitleID(source: q.identifier, id: "1"))
+        #expect(seenAtStore.withLock { $0 } == [1], "only the refresh may have gone out when storing")
+    }
+
     @Test("404 and cancelled")
     func failure() async throws {
         let t = MockTransport()

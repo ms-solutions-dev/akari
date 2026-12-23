@@ -53,6 +53,9 @@ public final class Player {
     /// The running sleep timer and when it ends (for minutes).
     public private(set) var sleep: SleepTimer?
     public private(set) var sleepEnd: Date?
+    /// For "end of chapter": the book time at which it pauses. A time, not a chapter number:
+    /// "+ one chapter" moves it on, and jumping back within the book does not trip it.
+    public private(set) var sleepUntil: TimeInterval?
     public let presets: PlayDefaults
     /// Hold on the speed button: temporarily 1x.
     public var held = false { didSet { applySpeed() } }
@@ -80,7 +83,7 @@ public final class Player {
     private var pausedSince: Date?
     private var lastReported: Date = .distantPast
     private var sleepTask: Task<Void, Never>?
-    private var sleepChapter: Int?
+    private let shakeWatch = ShakeWatch()
     private var sleepExpired = false
     private var remoteControl = false
 
@@ -132,7 +135,7 @@ public final class Player {
         if new.volume.local {
             bridge = nil
         } else {
-            let bridge = try AudioBridge(headerLines: new.headerLines, transport: new.transport)
+            let bridge = try AudioBridge(freshHeaderLines: new.freshHeaderLines, transport: new.transport)
             _ = try await bridge.launch()
             bridge.set(tracks: new.volume.tracks.map(\.address))
             self.bridge = bridge
@@ -182,6 +185,8 @@ public final class Player {
         image = nil
         sleep = nil
         sleepEnd = nil
+        sleepUntil = nil
+        shakeWatch.stop()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
@@ -276,30 +281,72 @@ public final class Player {
         sleepTask = nil
         sleep = new
         sleepEnd = nil
-        sleepChapter = nil
+        sleepUntil = nil
         sleepExpired = false
-        guard let new else { return }
+        player.volume = 1
+        guard let new else {
+            shakeWatch.stop()
+            return
+        }
         presets.sleep = new
         switch new {
         case .minutes(let n):
-            let end = Date().addingTimeInterval(TimeInterval(n) * 60)
-            sleepEnd = end
-            sleepTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(TimeInterval(n) * 60))
-                guard !Task.isCancelled else { return }
-                self?.sleepNow()
-            }
+            arm(until: Date().addingTimeInterval(TimeInterval(n) * 60))
         case .chapterEnd:
-            sleepChapter = chapterIndex
+            sleepUntil = chapter?.end ?? duration
         }
+        if presets.shake {
+            shakeWatch.start { [weak self] in self?.shaken() }
+        }
+    }
+
+    /// "+10 min": a minute timer runs ten minutes longer, "end of chapter" to the end of the next one.
+    public func extendSleep() {
+        guard let sleep else { return }
+        player.volume = 1
+        switch sleep {
+        case .minutes:
+            arm(until: max(sleepEnd ?? Date(), Date()).addingTimeInterval(PlayRules.sleepExtension))
+        case .chapterEnd:
+            guard let audiobook, let until = sleepUntil else { return }
+            sleepUntil = PlayRules.chapterEnd(after: until, in: audiobook.volume)
+        }
+        Diagnostics.step("Sleep timer extended", since: nil, area: "Player")
+    }
+
+    /// Seconds of listening left until the timer pauses - by the clock for minutes, by the
+    /// remaining chapter and the speed for "end of chapter".
+    public func sleepRemaining(now: Date = Date()) -> TimeInterval? {
+        if let sleepEnd { return max(sleepEnd.timeIntervalSince(now), 0) }
+        if let sleepUntil { return max(sleepUntil - time, 0) / max(tempo, 0.1) }
+        return nil
+    }
+
+    private func arm(until end: Date) {
+        sleepTask?.cancel()
+        sleepEnd = end
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(end.timeIntervalSinceNow, 0)))
+            guard !Task.isCancelled else { return }
+            self?.sleepNow()
+        }
+    }
+
+    /// A shake while the timer runs: ten minutes more, felt as a buzz with the screen off.
+    private func shaken() {
+        guard sleep != nil, running else { return }
+        extendSleep()
+        ShakeWatch.confirm()
     }
 
     private func sleepNow() {
         sleep = nil
         sleepEnd = nil
-        sleepChapter = nil
+        sleepUntil = nil
         sleepExpired = true
+        shakeWatch.stop()
         pause()
+        player.volume = 1
         Diagnostics.step("Sleep timer: pause", since: nil, area: "Player")
     }
 
@@ -348,7 +395,11 @@ public final class Player {
         let previously = chapterIndex
         time = audiobook.volume.tracks[index].startTime + inTrack
         if running, Date().timeIntervalSince(lastReported) >= PlayRules.reportInterval { report() }
-        if let sleepChapter, let now = chapterIndex, now != sleepChapter { sleepNow() }
+        if let sleepUntil, time >= sleepUntil - 0.25 {
+            sleepNow()
+        } else if presets.fade, running, let left = sleepRemaining() {
+            player.volume = PlayRules.fadeVolume(remaining: left)
+        }
         if previously != chapterIndex { updateLockScreen() }
     }
 

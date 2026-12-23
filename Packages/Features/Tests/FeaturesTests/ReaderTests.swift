@@ -1,5 +1,6 @@
 import Foundation
 import Library
+import ReadingProgress
 import SourcesKit
 import SourcesKitMocks
 import SwiftUI
@@ -15,7 +16,7 @@ struct ReaderTests {
         let persistence = LibraryStore(
             folder: FileManager.default.temporaryDirectory.appending(path: "leser-\(UUID().uuidString)"))
         let sources = MockShelf.base()
-        return (LibraryService(persistence: persistence) { sources }, sources)
+        return (LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }, sources)
     }
 
     @Test(
@@ -73,7 +74,7 @@ struct BookReaderBridgeTests {
         let persistence = LibraryStore(
             folder: FileManager.default.temporaryDirectory.appending(path: "buch-\(UUID().uuidString)"))
         let sources = MockShelf.base()
-        let inventory = LibraryService(persistence: persistence) { sources }
+        let inventory = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
         await inventory.refresh()
         let book = try #require(inventory.shelf.allTitles.first { $0.kind == .book })
         let source = try #require(sources.first { $0.identifier == book.identifier.source })

@@ -57,7 +57,7 @@ public struct SourceFactory: Sendable {
 
     /// The source for an account. `changed` fires when the account renews itself on the
     /// way — Grimmory's token pair moves on every refresh.
-    public func source(_ account: Account, changed: @escaping @Sendable (Account) -> Void) -> any Source {
+    public func source(_ account: Account, changed: @escaping @Sendable (Account) async -> Void) -> any Source {
         if let own, let source = own(account) { return source }
         switch account {
         case .komga(let k):
@@ -81,10 +81,12 @@ public struct SourceFactory: Sendable {
             ) { access in
                 var new = k
                 new.access = access
-                changed(.grimmory(new))
+                await changed(.grimmory(new))
             }
         case .audiobookshelf(let k):
-            return AudiobookshelfSource(account: k, transport: transport(.audiobookshelf))
+            return AudiobookshelfSource(account: k, transport: transport(.audiobookshelf)) { new in
+                await changed(.audiobookshelf(new))
+            }
         case .kavita(let k):
             // The series markers next to the states in the profile folder — otherwise every cold
             // start would refetch all series one by one.

@@ -411,7 +411,7 @@ public final class AppCore {
             player: player, stock: stock, reader: reader, inventory: context.inventory,
             readingTime: context.readingTime,
             settings: context.settings, transport: imageTransport,
-            coverEdge: AudiobookStarter.coverEdge(displayScale: displayScale))
+            coverEdge: AudiobookStarter.coverEdge(displayScale: displayScale), notebook: context.notebook)
     }
 
     /// The job for the listening snapshot from the current state.

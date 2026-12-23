@@ -25,6 +25,8 @@ public struct ComicReaderView: View {
 
     @State private var volume: Reader
     private let nextVolume: @MainActor (Reader) -> Reader?
+    /// "Load the next volumes?" at the volume end - built by the app, `nil` when it has nothing.
+    private let aheadOffer: @MainActor (Reader) -> AheadOffer?
     private let atHome: Bool
     private let toSeries: (() -> Void)?
     private let folder: URL?
@@ -35,6 +37,18 @@ public struct ComicReaderView: View {
 
     /// The slider while the thumb is on it - the target page.
     @State private var dragging: Int?
+    /// "Back to p. 812" after a far jump (scrubber, page entry): a slip no longer means
+    /// searching for the spot. Tapping it jumps back and offers the way forward again.
+    @State private var returnTo: Int?
+    /// Where that jump landed - reading on more than a few pages from there clears the way back.
+    @State private var landing: Int?
+    @State private var askPage = false
+    @State private var typedPage = ""
+    /// The bookmark just set: "Note" stays offered for a few seconds (2A).
+    @State private var fresh: UUID?
+    @State private var noting: UUID?
+    @State private var noteText = ""
+    @State private var bookmarksOpen = false
     @State private var lader: PageLoader?
     @State private var measures: [PageSize] = []
     /// What the loader measured while decoding - beats the manifest, because Komga
@@ -128,11 +142,13 @@ public struct ComicReaderView: View {
     ///   - networkRevision: the network guard counter - every change refetches failed pages
     public init(
         volume: Reader, next: @escaping @MainActor (Reader) -> Reader? = { _ in nil },
+        ahead: @escaping @MainActor (Reader) -> AheadOffer? = { _ in nil },
         atHome: Bool = true, toSeries: (() -> Void)? = nil, folder: URL? = nil,
         presets: ReadingDefaults = ReadingDefaults(), networkRevision: Int = 0
     ) {
         _volume = State(initialValue: volume)
         self.nextVolume = next
+        self.aheadOffer = ahead
         self.atHome = atHome
         self.toSeries = toSeries
         self.folder = folder
@@ -293,10 +309,12 @@ public struct ComicReaderView: View {
         .task(id: hudClock) {
             guard hud, !menuOpen else { return }
             try? await Task.sleep(for: ComicReaderView.hudDuration)
-            guard !Task.isCancelled, !menuOpen else { return }
+            // Not under a resting finger: in fine mode the scrubber stands still for seconds.
+            guard !Task.isCancelled, !menuOpen, dragging == nil else { return }
             withAnimation(Motion.soft(calm)) { hud = false }
         }
         .onChange(of: menuOpen) { _, unresolved in if !unresolved { hudClock += 1 } }
+        .onChange(of: dragging) { _, now in if now == nil { hudClock += 1 } }
         .onChange(of: position) { _, new in
             guard let new else { return }
             if new == end {
@@ -341,7 +359,7 @@ public struct ComicReaderView: View {
                             spreadView(spread, width: size.width)
                         case .end:
                             VolumeEndSheet(
-                                volume: volume, next: next, toSeries: toSeries,
+                                volume: volume, next: next, offer: aheadOffer(volume), toSeries: toSeries,
                                 proceed: { proceed in switchTo(to: proceed) }, dismiss: { dismiss() })
                         }
                     }
@@ -395,7 +413,7 @@ public struct ComicReaderView: View {
                         .offset(x: (stripWidth - pageWidth) / 2, y: layout.topEdge(s))
                     }
                     VolumeEndSheet(
-                        volume: volume, next: next, toSeries: toSeries,
+                        volume: volume, next: next, offer: aheadOffer(volume), toSeries: toSeries,
                         proceed: { proceed in switchTo(to: proceed) }, dismiss: { dismiss() }
                     )
                     .frame(width: size.width, height: size.height)
@@ -441,8 +459,10 @@ public struct ComicReaderView: View {
                 stripPosition.scrollTo(y: y - stripState.indent)
             }
             .onAppear {
-                stripState.target(page: page)
-                let y = layout.topEdge(page)
+                // Rotating rebuilds the strip (`.id` on the width): keep the spot within the page
+                // instead of snapping to its top edge.
+                if stripState.page != page { stripState.target(page: page) }
+                let y = layout.point(page: stripState.page, fraction: stripState.fraction)
                 shown = ComicReaderView.visibleRange(layout, top: y, height: size.height, soFar: nil)
                 stripPosition.scrollTo(y: y)
             }
@@ -568,7 +588,17 @@ public struct ComicReaderView: View {
                     .padding(.trailing, margin.trailing)
                     .background(Color.black.opacity(0.78))
                     .transition(.move(edge: .top).combined(with: .opacity))
-                Spacer()
+                // The webtoon's scrubber runs along the right edge, like the strip itself (1C).
+                HStack {
+                    Spacer()
+                    if vertical, volume.count > 1 {
+                        scrubber(.vertical)
+                            .padding(.vertical, 12)
+                            .padding(.trailing, margin.trailing + 4)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .frame(maxHeight: .infinity)
                 footer
                     .padding(.bottom, margin.bottom)
                     .padding(.leading, margin.leading)
@@ -578,6 +608,12 @@ public struct ComicReaderView: View {
             }
         }
         .allowsHitTesting(hud)
+        .onChange(of: page) { _, now in
+            if let landing, abs(now - landing) > 3 {
+                returnTo = nil
+                self.landing = nil
+            }
+        }
     }
 
     private var header: some View {
@@ -603,6 +639,18 @@ public struct ComicReaderView: View {
             }
             .frame(maxWidth: .infinity)
             .multilineTextAlignment(.center)
+            if let bridge = volume.bookmarks {
+                let marked = bridge.list().contains { $0.position == .page(page, from: volume.count) }
+                Button {
+                    toggleBookmark(bridge)
+                } label: {
+                    Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: TapTarget.atLeast, height: TapTarget.atLeast)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(app: marked ? "bookmarks.remove" : "bookmarks.add"))
+            }
             menu
         }
         .foregroundStyle(.white)
@@ -641,6 +689,13 @@ public struct ComicReaderView: View {
                 }
             }
             Divider()
+            if volume.bookmarks != nil {
+                Button {
+                    bookmarksOpen = true
+                } label: {
+                    Label(app: "bookmarks.title", systemImage: "bookmark")
+                }
+            }
             Button {
                 jump(to: 1)
             } label: {
@@ -702,37 +757,149 @@ public struct ComicReaderView: View {
     /// row shows the target page (before: a page fetch per step).
     private var footer: some View {
         VStack(spacing: 6) {
-            Text(verbatim: Wording.phrase("reader.pageOf", dragging ?? page, volume.count))
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(.white)
-            Slider(
-                value: Binding(
-                    get: { Double(dragging ?? page) },
-                    set: { new in
-                        dragging = Int(new.rounded())
-                        showHud()
-                    }),
-                in: 1...Double(volume.count), step: 1,
-                onEditingChanged: { active in
-                    if !active, let target = dragging {
-                        jump(to: target)
-                        dragging = nil
-                    }
+            if let fresh {
+                Button {
+                    noteText = ""
+                    noting = fresh
+                    self.fresh = nil
+                } label: {
+                    Label(app: "bookmarks.note", systemImage: "square.and.pencil")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(.white.opacity(0.18), in: Capsule())
                 }
-            )
-            .tint(.white)
-            .frame(minHeight: TapTarget.atLeast)
-            // For right-to-left the slider runs from right to left -
-            // like the pages themselves.
-            .environment(\.layoutDirection, direction == .rightToLeft ? .rightToLeft : .leftToRight)
-            .accessibilityLabel(Text(app: "reader.page"))
-            .accessibilityValue(Text(verbatim: Wording.phrase("reader.pageOf", page, volume.count)))
+                .foregroundStyle(.white)
+                .transition(.opacity)
+                .task(id: fresh) {
+                    try? await Task.sleep(for: .seconds(5))
+                    if self.fresh == fresh { withAnimation(Motion.soft(calm)) { self.fresh = nil } }
+                }
+            }
+            if let back = returnTo {
+                Button {
+                    far(to: back)
+                } label: {
+                    Label(Wording.phrase("reader.backTo", back), systemImage: "arrow.uturn.backward")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(.white.opacity(0.18), in: Capsule())
+                }
+                .foregroundStyle(.white)
+                .transition(.opacity)
+            }
+            // A tap on the page number asks for a page - the one way to land exactly.
+            Button {
+                typedPage = ""
+                askPage = true
+            } label: {
+                Text(verbatim: Wording.phrase("reader.pageOf", dragging ?? page, volume.count))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minHeight: 28)
+            }
+            .disabled(volume.count <= 1)
+            .accessibilityHint(Text(app: "reader.goToPage"))
+            // One page (a cover, a one-shot) has nowhere to slide. The webtoon has its
+            // scrubber at the edge instead.
+            if volume.count > 1, !vertical {
+                scrubber(.horizontal)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 10)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
+        .animation(Motion.soft(calm), value: returnTo)
+        .noteAlert(isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), text: $noteText) {
+            if let noting { volume.bookmarks?.setNote(noting, noteText) }
+        }
+        .sheet(isPresented: $bookmarksOpen) {
+            if let bridge = volume.bookmarks {
+                BookmarkList(
+                    lines: bridge.list().map { BookmarkLine(id: $0.id, label: $0.label, note: $0.note) },
+                    go: { id in
+                        if case .page(let n, _)? = bridge.list().first(where: { $0.id == id })?.position { far(to: n) }
+                    },
+                    setNote: { id, text in bridge.setNote(id, text) },
+                    remove: { id in bridge.remove(id) })
+            }
+        }
+        .alert(Text(app: "reader.goToPage"), isPresented: $askPage) {
+            TextField(text: $typedPage) { Text(app: "reader.page") }
+            #if os(iOS)
+                .keyboardType(.numberPad)
+            #endif
+            Button {
+                if let n = Int(typedPage.trimmingCharacters(in: .whitespaces)) { far(to: n) }
+            } label: {
+                Text(app: "action.ok")
+            }
+            Button(role: .cancel) {
+            } label: {
+                Text(app: "action.cancel")
+            }
+        } message: {
+            Text(verbatim: Wording.phrase("reader.pageOf", page, volume.count))
+        }
     }
+
+    /// The scrubber, horizontal under the pages or vertical at the webtoon's edge.
+    private func scrubber(_ axis: Axis) -> some View {
+        PageScrubber(
+            page: page, count: volume.count, marks: marks, axis: axis,
+            reversed: axis == .horizontal && direction == .rightToLeft,
+            scrub: { target in
+                dragging = target
+                if target != nil { showHud() }
+            },
+            commit: { target in far(to: target) },
+            thumbnail: { [lader] target in await lader?.image(target)?.image })
+    }
+
+    /// Sets a bookmark on the page shown, or takes it away; a new one offers "Note".
+    private func toggleBookmark(_ bridge: BookmarkBridge) {
+        let mark = bridge.toggle(.page(page, from: volume.count), Wording.phrase("reader.pageOf", page, volume.count))
+        if let mark {
+            Haptics.success()
+            withAnimation(Motion.soft(calm)) { fresh = mark.id }
+        } else {
+            Haptics.selection()
+            fresh = nil
+        }
+        showHud()
+    }
+
+    /// Where to find the way back: the page this reading began on, bookmarks, and what the
+    /// caller adds.
+    private var marks: [PageMark] {
+        var all = volume.marks
+        for mark in volume.bookmarks?.list() ?? [] {
+            if case .page(let n, _) = mark.position { all.append(PageMark(page: n, kind: .bookmark)) }
+        }
+        if volume.startPage > 1, !all.contains(where: { $0.page == volume.startPage }) {
+            all.append(PageMark(page: volume.startPage, kind: .start))
+        }
+        return all
+    }
+
+    /// A jump that may land far away: from ten pages on, the way back is offered.
+    private func far(to target: Int) {
+        let target = min(max(target, 1), volume.count)
+        let from = page
+        jump(to: target)
+        if abs(target - from) >= ComicReaderView.backFrom {
+            returnTo = from
+            landing = page
+        } else {
+            returnTo = nil
+            landing = nil
+        }
+    }
+
+    /// From how many pages a jump offers the way back.
+    static let backFrom = 10
 
     // MARK: - Toast
 
@@ -832,9 +999,12 @@ public struct ComicReaderView: View {
     /// The strip moved: remember the state (without a rebuild), top up the built pages
     /// when the spot leaves the stock, and report the topmost page as reading state.
     private func stripRolled(_ viewport: StripViewport, layout: StripLayout, height: CGFloat) {
+        let now = ProcessInfo.processInfo.systemUptime
+        // A stale offset in a new layout: neither the spot nor the reading state may follow it.
+        guard stripState.trusts(layout, offset: viewport.offset, now: now) else { return }
         stripState.indent = viewport.top - viewport.offset
         if Performance.records {
-            dragLog.offset(viewport.offset, time: ProcessInfo.processInfo.systemUptime)
+            dragLog.offset(viewport.offset, time: now)
         }
         let area = ComicReaderView.visibleRange(layout, top: viewport.top, height: height, soFar: shown)
         if area != shown { shown = area }
@@ -987,8 +1157,12 @@ public struct ComicReaderView: View {
         direction = presets.direction(series: proceed.series, server: proceed.serverDirection)
         doubleSpread = presets.doubleSpread(series: proceed.series)
         column = presets.width(series: proceed.series)
-        page = 1
-        position = 1
+        // Where that volume was left — read on the iPad, it does not start at page 1 again.
+        // A volume already read to the end starts over.
+        let start = proceed.startPage >= proceed.count ? 1 : proceed.startPage
+        page = start
+        position = start
+        stripState.target(page: start)
         toastShown = proceed.keep
         nextLoader = nil
         makeLoader()

@@ -27,11 +27,13 @@ struct AccountsView: View {
     @Environment(LibraryService.self) private var inventory
     @Environment(StockService.self) private var stock
     @Environment(ReadingTimeLog.self) private var readingTime
+    @Environment(Notebook.self) private var notebook
     @Environment(ThemeChoice.self) private var themes
     @Environment(NotificationChoice.self) private var notifications
     @Environment(\.profile) private var profile
     @Environment(\.profileSettings) private var settings
     @Environment(\.dismiss) private var close
+    @Environment(ReadCall.self) private var reader
     @AppStorage(Appearance.storeKey, store: .standard) private var appearance = Appearance.system
         .rawValue
     @AppStorage(Summary.automaticKey) private var translateAutomatically = true
@@ -188,6 +190,14 @@ struct AccountsView: View {
                             Text(app: "statistics.title.sheet")
                         }
                     }
+                    NavigationLink(value: AccountTarget.notebook) {
+                        LabeledContent {
+                            Text(verbatim: notebook.all.count.formatted())
+                                .monospacedDigit()
+                        } label: {
+                            Text(app: "notebook.title")
+                        }
+                    }
                 } footer: {
                     Text(app: "storage.short")
                 }
@@ -288,6 +298,7 @@ struct AccountsView: View {
             .navigationDestination(for: AccountTarget.self) { target in
                 switch target {
                 case .statistics: StatisticsView()
+                case .notebook: NotebookView()
                 case .createProfile: CreateProfileView()
                 case .manageProfile: ProfileManagement()
                 case .editProfile(let profile): CreateProfileView(existing: profile)
@@ -298,6 +309,9 @@ struct AccountsView: View {
             }
             .statisticsTargets()
             .targets()
+            // A title opened from the notebook or the statistics: close first, then open.
+            .onChange(of: reader.queued != nil) { _, now in if now { close() } }
+            .onDisappear { reader.openQueued() }
             .onAppear {
                 language = LanguageChoice.chosen(settings)
                 guard path.isEmpty else { return }
@@ -544,6 +558,8 @@ struct ThemePicker: View {
 /// so the shell can open the sheet with `sheet(item:)` and a target.
 enum AccountTarget: Hashable, Identifiable {
     case statistics
+    /// Bookmarks and notes of the profile (2C).
+    case notebook
     case createProfile
     case manageProfile
     case editProfile(Profile)

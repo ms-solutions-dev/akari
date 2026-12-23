@@ -89,6 +89,19 @@ public enum SourceError: Error, Sendable, Hashable {
         }
     }
 
+    /// Whether a reading state that could not be written should be thrown away.
+    ///
+    /// Only where the server has said no for good — the title is gone, the account may not
+    /// write, the source cannot store this kind of position, or the request itself is wrong.
+    /// An expired account is not such a no: after the next sign-in the state goes there
+    /// (device report 23.12.: during weeks of a dead token every page turned was lost).
+    public var dropsPendingWrite: Bool {
+        switch self {
+        case .denied, .notFound, .unreadable, .notPossible: return true
+        case .signedOut, .unreachable, .serverDisruption: return false
+        }
+    }
+
     /// Interprets a response status — the one place where three kits read the same
     /// number the same way. `nil` for everything that is not an error.
     public static func from(status: Int, source: SourceID, title: TitleID? = nil) -> SourceError? {
@@ -96,6 +109,9 @@ public enum SourceError: Error, Sendable, Hashable {
         case 200..<400: return nil
         case 401, 407: return .signedOut(source)
         case 402, 403: return .denied(source)
+        // Too many attempts: Grimmory locks sign-in and refresh for 15 minutes after five
+        // failures. A pause on the server side, not an unreadable answer and not final.
+        case 429: return .serverDisruption(source, status: status)
         case 404: return title.map { .notFound($0) } ?? .unreadable(source, "404 without title")
         case 500..<600: return .serverDisruption(source, status: status)
         default: return .unreadable(source, "Response \(status)")

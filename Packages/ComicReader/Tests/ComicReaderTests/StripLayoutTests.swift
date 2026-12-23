@@ -48,4 +48,31 @@ struct StripLayoutTests {
         #expect(narrower.page(at: new) == 300)
         #expect(abs((new - narrower.topEdge(300)) - 125.5 * 432 / 502) < 0.5)
     }
+
+    @Test("Pinching narrower: the old offset in the new layout does not move the spot")
+    @MainActor func staleOffsetAfterPinch() {
+        let state = StripState()
+        let y = layout.topEdge(300) + 125.5
+        #expect(state.trusts(layout, offset: y, now: 0))
+        state.save(layout.fraction(at: y))
+        // Half the width: every page half as tall. The old offset now lies near page 600.
+        let half = StripLayout(heights: (1...1170).map { $0 % 10 == 0 ? 125.5 : 251 })
+        #expect(half.page(at: y) > 550, "the trap: same offset, twice as deep")
+        #expect(!state.trusts(half, offset: y, now: 0.1))
+        #expect(state.page == 300)
+        // The re-anchoring lands: from now on the new layout counts.
+        let anchored = half.point(page: state.page, fraction: state.fraction)
+        #expect(state.trusts(half, offset: anchored, now: 0.15))
+        #expect(state.trusts(half, offset: anchored + 400, now: 0.2), "normal scrolling afterwards")
+    }
+
+    @Test("A re-anchoring that never lands exactly counts after half a second")
+    @MainActor func patience() {
+        let state = StripState()
+        #expect(state.trusts(layout, offset: 0, now: 0))
+        let half = StripLayout(heights: (1...1170).map { _ in 100 })
+        #expect(!state.trusts(half, offset: 5_000, now: 1))
+        #expect(!state.trusts(half, offset: 5_000, now: 1.4))
+        #expect(state.trusts(half, offset: 5_000, now: 1.6))
+    }
 }

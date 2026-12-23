@@ -130,7 +130,7 @@ struct AaSheet: View {
                         Slider(value: $brightness, in: 0...1) {
                             Text(app: "book.brightness")
                         }
-                        .onChange(of: brightness) { _, new in screen?.brightness = new }
+                        .onChange(of: brightness) { _, new in ScreenLight.set(new) }
                         Image(systemName: "sun.max")
                     }
                     .foregroundStyle(.secondary)

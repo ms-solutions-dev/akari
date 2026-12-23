@@ -146,9 +146,13 @@ struct EntryRow: View {
     var inBookSeries = false
     /// The cover width: 44 in lists, 56 under the hero on Start.
     var coverWidth: CGFloat = 44
+    /// A tap opens the reader instead of the detail - the continue-reading rows
+    /// (decided 23.12.: one tap back into the book; the detail stays in the long press).
+    var opensReader = false
 
     @Environment(LibraryService.self) private var inventory
     @Environment(StockService.self) private var stock
+    @Environment(ReadCall.self) private var reader
 
     var body: some View {
         switch entry {
@@ -170,16 +174,35 @@ struct EntryRow: View {
         case .title(let title):
             let state = inventory.readingState(title.identifier)
             let display = Display(title, inBookSeries: inBookSeries)
-            NavigationLink(value: Target.title(title.identifier)) {
-                Row(
-                    name: Text(verbatim: display.name),
-                    secondaryLine: secondaryLine
-                        ?? EntryRow.secondaryLine(title, display: display, state: state),
-                    badge: withKind ? Text(appKey: title.kind.lookupKey) : nil,
-                    ongoing: state?.started == true, character: stock.rowMark(title.identifier),
-                    characterName: Text(app: "keep.onDevice")
-                ) {
-                    Cover(title, width: coverWidth)
+            Group {
+                if opensReader {
+                    Button {
+                        reader.open(title)
+                    } label: {
+                        Row(
+                            name: Text(verbatim: display.name),
+                            secondaryLine: secondaryLine
+                                ?? EntryRow.secondaryLine(title, display: display, state: state),
+                            badge: withKind ? Text(appKey: title.kind.lookupKey) : nil,
+                            ongoing: state?.started == true, character: stock.rowMark(title.identifier),
+                            characterName: Text(app: "keep.onDevice")
+                        ) {
+                            Cover(title, width: coverWidth)
+                        }
+                    }
+                } else {
+                    NavigationLink(value: Target.title(title.identifier)) {
+                        Row(
+                            name: Text(verbatim: display.name),
+                            secondaryLine: secondaryLine
+                                ?? EntryRow.secondaryLine(title, display: display, state: state),
+                            badge: withKind ? Text(appKey: title.kind.lookupKey) : nil,
+                            ongoing: state?.started == true, character: stock.rowMark(title.identifier),
+                            characterName: Text(app: "keep.onDevice")
+                        ) {
+                            Cover(title, width: coverWidth)
+                        }
+                    }
                 }
             }
             .buttonStyle(.plain)

@@ -13,6 +13,7 @@ struct StorageView: View {
     @Environment(StockService.self) private var stock
     @Environment(LibraryService.self) private var inventory
     @Environment(\.profile) private var profile
+    @Environment(\.imageTransport) private var transport
     // Per device, not per profile: the cache is shared, so is its behavior.
     @AppStorage(Cache.preloadAtHomeKey, store: .standard) private var upfrontAtHome = true
     @State private var cache: Int64?
@@ -30,6 +31,9 @@ struct StorageView: View {
                 } else {
                     ForEach(entries) { e in
                         line(e)
+                            // "Interrupted - tap again" had nothing to tap (Fable 23.12.).
+                            .contentShape(Rectangle())
+                            .onTapGesture { resume(e) }
                             // Delete is red: the theme accent used to tint the
                             // swipe button.
                             .swipeActions(edge: .trailing, allowsFullSwipe: !profile.kind) {
@@ -54,6 +58,10 @@ struct StorageView: View {
                 }
             } header: {
                 Text(app: "storage.keep")
+            }
+
+            Section {
+                ReadAheadRow()
             }
 
             Section {
@@ -115,6 +123,15 @@ struct StorageView: View {
         }
     }
 
+    /// An interrupted download starts again where its `.teil` files stopped.
+    private func resume(_ e: KeptItem) {
+        guard case .disrupted = e.state, let title = inventory.title(e.identifier),
+            let source = inventory.source(e.identifier.source)
+        else { return }
+        Haptics.selection()
+        stock.requestKeep(title, source: source, transport: transport(e.identifier.source.provider))
+    }
+
     @ViewBuilder
     private func line(_ e: KeptItem) -> some View {
         let e = stock.withProgress(e)
@@ -147,6 +164,7 @@ struct StorageView: View {
         case .done: return Formats.bytes(e.size)
         case .ongoing(let fraction, let bytes):
             return Formats.bytes(bytes) + " · " + fraction.formatted(.percent.precision(.fractionLength(0)))
+        case .disrupted(StockService.waitsForWiFi): return Phrase.from("keep.waitsForWiFi")
         case .disrupted: return Phrase.from("keep.disrupted")
         }
     }

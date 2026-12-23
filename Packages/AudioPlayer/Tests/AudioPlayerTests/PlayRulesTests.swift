@@ -18,6 +18,22 @@ struct PlayRulesTests {
             Chapter(name: "Drei", startTime: 180, end: 250),
         ])
 
+    @Test("Fading: full until 30 seconds before, then down to 15 %, never silent")
+    func fade() {
+        #expect(PlayRules.fadeVolume(remaining: 600) == 1)
+        #expect(PlayRules.fadeVolume(remaining: 30) == 1)
+        #expect(abs(PlayRules.fadeVolume(remaining: 15) - 0.575) < 0.001)
+        #expect(PlayRules.fadeVolume(remaining: 0) == PlayRules.fadeFloor)
+        #expect(PlayRules.fadeVolume(remaining: -3) == PlayRules.fadeFloor)
+    }
+
+    @Test("+1 chapter: from the end of one chapter to the end of the next, at the last to the end")
+    func chapterEnd() {
+        #expect(PlayRules.chapterEnd(after: 80, in: volume) == 180)
+        #expect(PlayRules.chapterEnd(after: 180, in: volume) == 250)
+        #expect(PlayRules.chapterEnd(after: 250, in: volume) == volume.duration)
+    }
+
     @Test("Smart rewind: 0 / 3 / 10 / 20 / 30 seconds")
     func rewind() {
         #expect(PlayRules.rewind(afterPause: 2) == 0)

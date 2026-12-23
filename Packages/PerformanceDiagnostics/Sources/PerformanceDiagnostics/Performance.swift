@@ -271,7 +271,10 @@ public enum Performance {
             measure("Network \(a.kind) wait ms", a.waitMs)
             measure("Network \(a.kind) total ms", a.totalMs)
         }
-        if a.totalMs >= networkSlowFrom || (a.failure != nil && !a.cancelled) {
+        // A 401 or 5xx is a failure too, even though the transport succeeded — the report of
+        // 23.12. said "failed: 0" next to four refused sign-ins.
+        let refused = (a.status ?? 0) >= 400
+        if a.totalMs >= networkSlowFrom || ((a.failure != nil || refused) && !a.cancelled) {
             book.write(Event(time: a.time, kind: .network, place: placeTracker.precise, text: a.text))
         }
     }

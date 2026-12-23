@@ -79,6 +79,69 @@ struct LibraryProgressTests {
         #expect(service.pending == 0)
     }
 
+    @Test("An expired account keeps the state here and in the queue; after the new sign-in it goes there")
+    func signedOutKeepsState() async throws {
+        let (service, komga, volume) = await service()
+        komga.set(disruption: .signedOut(komga.identifier))
+        try await service.write(state(77), for: volume.identifier)
+        #expect(service.shelf.readingState(volume.identifier)?.position == .page(77, from: 200))
+        #expect(service.pending == 1)
+        await service.supply()
+        #expect(service.pending == 1, "a 401 must not clear the queue")
+
+        komga.set(disruption: nil)
+        await service.supply()
+        #expect(service.pending == 0)
+        #expect(komga.written.last?.1.position == .page(77, from: 200))
+    }
+
+    @Test("Opening with an expired account reads from here; the state waits in the queue")
+    func decideSignedOut() async throws {
+        let (service, komga, volume) = await service()
+        komga.set(disruption: nil)
+        try await service.write(state(40), for: volume.identifier)
+        let before = komga.written.count
+        komga.set(disruption: .signedOut(komga.identifier))
+        let decision = await service.decide(for: volume.identifier)
+        guard case .take(let taken, supply: true) = decision else {
+            Issue.record("take from here expected, got \(decision)")
+            return
+        }
+        #expect(taken.position == .page(40, from: 200))
+        #expect(komga.written.count == before, "nothing reached the server")
+        #expect(service.shelf.readingState(volume.identifier)?.position == .page(40, from: 200))
+        komga.set(disruption: nil)
+        await service.supply()
+        #expect(komga.written.last?.1.position == .page(40, from: 200))
+    }
+
+    @Test("One source that fails does not hold back the pending states of the others")
+    func supplySkipsOnlyFailingSource() async throws {
+        let persistence = LibraryStore(
+            folder: FileManager.default.temporaryDirectory.appending(path: "fortschritt-\(UUID().uuidString)"))
+        let sources = MockShelf.base()
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
+        await service.refresh()
+        let komga = sources[0]
+        let volume = try #require(service.shelf.allTitles.first { $0.identifier.source == komga.identifier })
+        let audio = try #require(
+            service.shelf.allTitles.first { $0.identifier.source.provider == .audiobookshelf })
+        let absSource = try #require(sources.first { $0.identifier == audio.identifier.source })
+        // Komga's entry first in the queue: the old `break` stopped right there.
+        komga.set(network: .unreachable)
+        try await service.write(state(10), for: volume.identifier)
+        absSource.set(network: .unreachable)
+        let listened = ReadingState(position: .second(60, from: 600), timestamp: Date())
+        try await service.write(listened, for: audio.identifier)
+        #expect(service.pending == 2)
+
+        // Komga stays down, Audiobookshelf is back: its entry must still go out.
+        absSource.set(network: .reachable)
+        await service.supply()
+        #expect(service.pending == 1)
+        #expect(absSource.written.last?.0 == audio.identifier)
+    }
+
     @Test(
         "Deciding: never started → begin; server further and newer → question; here further → silently send")
     func decide() async throws {

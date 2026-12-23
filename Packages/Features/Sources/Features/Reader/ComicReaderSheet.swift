@@ -21,6 +21,7 @@ struct ComicReaderSheet: View {
 
     @Environment(LibraryService.self) private var inventory
     @Environment(StockService.self) private var stock
+    @Environment(Notebook.self) private var notebook
     @Environment(NetworkWatch.self) private var network
     @Environment(ReadCall.self) private var reader
     @Environment(\.imageTransport) private var transport
@@ -33,6 +34,8 @@ struct ComicReaderSheet: View {
     @State private var resolution: Resolution?
     /// The question is up; the reader waits behind it.
     @State private var conflict: (here: ReadingState, there: ReadingState)?
+    /// Rebuilds the reader at another start — "Go there" from ``ElsewhereHint``.
+    @State private var generation = 0
 
     var body: some View {
         ZStack {
@@ -41,11 +44,13 @@ struct ComicReaderSheet: View {
                 ComicReaderView(
                     volume: volume,
                     next: { [self] current in next(to: current) },
+                    ahead: { [self] current in ahead(for: current) },
                     atHome: network.route.largeAmountsAcceptable,
                     toSeries: title.series.map { series in { reader.jump(to: .series(series.identifier)) } },
                     folder: Cache.folder.appending(path: "seiten"),
                     networkRevision: network.state
                 )
+                .id(generation)
                 .onAppear {
                     reporter.inventory = inventory
                     reporter.log = readingTime
@@ -64,6 +69,11 @@ struct ComicReaderSheet: View {
         // The server is the truth: ask once before opening.
         .task {
             guard resolution == nil else { return }
+            // From a bookmark: there, without touching the reading state until reading on.
+            if let mark = reader.take(title.identifier) {
+                resolution = .take(mark, supply: false)
+                return
+            }
             let e = await inventory.decide(for: title.identifier)
             if case .question(let here, let there) = e {
                 Haptics.warning()
@@ -84,6 +94,12 @@ struct ComicReaderSheet: View {
             }
             self.conflict = nil
         }
+        .elsewhereHint(title.identifier) { there in
+            reporter.finish()
+            inventory.adopt(there, for: title.identifier)
+            resolution = .take(there, supply: false)
+            generation += 1
+        }
         .readingHandoff(title)
     }
 
@@ -95,7 +111,7 @@ struct ComicReaderSheet: View {
         let number = title.series?.volume
         let identifier = title.identifier
         let count = if case .pages(let n) = title.scope { n } else { 0 }
-        return Reader.from(
+        var built = Reader.from(
             source.content(title),
             id: identifier.description,
             name: inBookSeries ? title.series?.name ?? title.name : title.name,
@@ -115,9 +131,19 @@ struct ComicReaderSheet: View {
                 Haptics.selection()
                 stock.requestKeep(title, source: source, transport: transport(identifier.source.provider))
             })
+        built?.bookmarks = notebook.bridge(for: title)
+        return built
     }
 
     /// The volume after this one in the series, for the end-of-volume sheet and preloading.
+    /// The volume end's offer for the volume just read (variant 3C).
+    private func ahead(for volume: Reader) -> AheadOffer? {
+        guard let series = title.series,
+            let current = inventory.volumes(series.identifier).first(where: { $0.identifier.description == volume.id })
+        else { return nil }
+        return ReadAhead(inventory: inventory, stock: stock, network: network, transport: transport).offer(for: current)
+    }
+
     private func next(to volume: Reader) -> Reader? {
         guard let series = title.series else { return nil }
         let volumes = inventory.volumes(series.identifier)

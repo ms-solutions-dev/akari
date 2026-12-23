@@ -20,6 +20,13 @@ public struct BookJob: Identifiable, Sendable {
     public let requestKeep: @MainActor @Sendable () -> Void
     public let continuation: Continuation?
     public let toSeries: (@MainActor @Sendable () -> Void)?
+    /// "Load again" when the file does not open: throws away the cached copy and fetches it
+    /// anew. `nil` for a kept book, which is not ours to discard.
+    public let reload: (@MainActor @Sendable () -> Void)?
+    /// "Load the next volumes?" for the end sheet (variant 3C); `nil` outside a series.
+    public let ahead: AheadOffer?
+    /// The title's bookmarks (variant 2A).
+    public let bookmarks: BookmarkBridge?
 
     /// What the end-of-book sheet suggests: the next volume, otherwise a saved book.
     public struct Continuation: Sendable {

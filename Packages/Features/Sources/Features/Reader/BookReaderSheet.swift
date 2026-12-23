@@ -21,6 +21,8 @@ struct BookReaderSheet: View {
 
     @Environment(LibraryService.self) private var inventory
     @Environment(StockService.self) private var stock
+    @Environment(NetworkWatch.self) private var network
+    @Environment(Notebook.self) private var notebook
     @Environment(ReadCall.self) private var reader
     @Environment(\.imageTransport) private var transport
     @Environment(\.bookReader) private var factory
@@ -31,6 +33,8 @@ struct BookReaderSheet: View {
     @Environment(\.profileSettings) private var settings
     @State private var resolution: Resolution?
     @State private var conflict: (here: ReadingState, there: ReadingState)?
+    /// Rebuilds the reader at another start — "Go there" from ``ElsewhereHint``.
+    @State private var generation = 0
     @State private var file: URL?
     @State private var fraction: Double = 0
     @State private var bytes: Int64 = 0
@@ -58,6 +62,7 @@ struct BookReaderSheet: View {
             if let resolution, let file {
                 if let factory {
                     factory(job(file: file, start: resolution.state))
+                        .id(generation)
                         .onAppear {
                             reporter.inventory = inventory
                             reporter.log = readingTime
@@ -141,6 +146,11 @@ struct BookReaderSheet: View {
                 return
             }
             async let fetch: Void = fetch()
+            if let mark = reader.take(title.identifier) {
+                resolution = .take(mark, supply: false)
+                await fetch
+                return
+            }
             let e = await inventory.decide(for: title.identifier)
             if case .question(let here, let there) = e {
                 Haptics.warning()
@@ -161,6 +171,12 @@ struct BookReaderSheet: View {
                 Task { await inventory.retain(at: conflict.here, for: title.identifier) }
             }
             self.conflict = nil
+        }
+        .elsewhereHint(title.identifier) { there in
+            reporter.finish()
+            inventory.adopt(there, for: title.identifier)
+            resolution = .take(there, supply: false)
+            generation += 1
         }
         .readingHandoff(title)
     }
@@ -222,6 +238,7 @@ struct BookReaderSheet: View {
         let subline: String? =
             inBookSeries
             ? [title.series?.name, volume].compactMap { $0 }.joined(separator: " · ") : title.authors.first
+        let keep = stock.completed.contains(identifier)
         let reporter = reporter
         let stock = stock
         let transport = transport
@@ -238,7 +255,7 @@ struct BookReaderSheet: View {
             subline: subline,
             file: file,
             start: start?.position,
-            keep: stock.completed.contains(identifier),
+            keep: keep,
             report: { spot, done in
                 reporter.report(spot, for: identifier, completed: done)
             },
@@ -248,7 +265,24 @@ struct BookReaderSheet: View {
                 stock.requestKeep(title, source: source, transport: transport(identifier.source.provider))
             },
             continuation: continuation(),
-            toSeries: toSeries)
+            toSeries: toSeries,
+            reload: keep ? nil : discard(file),
+            ahead: aheadPlanner.offer(for: title),
+            bookmarks: notebook.bridge(for: title))
+    }
+
+    private var aheadPlanner: ReadAhead {
+        ReadAhead(inventory: inventory, stock: stock, network: network, transport: transport)
+    }
+
+    /// A cached copy that does not open (cut off, or an error page saved as a book) used to
+    /// stay for good: every opening failed the same way. "Load again" throws it away and fetches.
+    private func discard(_ cached: URL) -> @MainActor @Sendable () -> Void {
+        {
+            try? FileManager.default.removeItem(at: cached)
+            file = nil
+            attempt += 1
+        }
     }
 
     /// The next volume of the series, otherwise the first saved, unread book.

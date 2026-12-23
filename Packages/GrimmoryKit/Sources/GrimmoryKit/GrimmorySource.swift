@@ -25,12 +25,14 @@ public final class GrimmorySource: Source, Sendable {
     private let readStatus = Mutex<[String: String]>([:])
 
     /// - Parameter changed: Called with the new token pair as soon as there is one — whoever
-    ///   stores the account updates it with it.
+    ///   stores the account updates it with it. Awaited before the new token is used: Grimmory
+    ///   revokes the old refresh token at once, so a pair that is only in memory is lost with
+    ///   the next kill of the app.
     public init(
         account: GrimmoryAccount, transport: any Transport = URLSession.forSource(),
         magicStore: URL? = nil, syncStore: URL? = nil, pageStore: URL? = nil,
         persistence: UserDefaults = .standard,
-        changed: @escaping @Sendable (GrimmoryAccess) -> Void = { _ in }
+        changed: @escaping @Sendable (GrimmoryAccess) async -> Void = { _ in }
     ) {
         self.account = account
         self.magicStore = magicStore
@@ -975,13 +977,26 @@ public final class GrimmorySource: Source, Sendable {
 }
 
 /// Holds the token pair and refreshes it — once, even if many are waiting.
+///
+/// **Grimmory rotates without grace:** every refresh revokes the refresh token it was given.
+/// A response that never arrives (app suspended mid-flight) or a pair that is never stored
+/// leaves the device with a dead token — device report 23.12.: weeks of "signed out", three
+/// valid but never used tokens on the server. Hence: the refresh runs with background time,
+/// and the new pair is stored before anyone gets it.
 actor AccessGuard {
     private var access: GrimmoryAccess
     private var ongoing: Task<GrimmoryAccess, Error>?
+    /// The refresh token the server answered 401 to. Sending it again only counts towards
+    /// Grimmory's lock (five failures, then 429 for 15 minutes) — until a new sign-in
+    /// brings a new pair, the account stays signed out without asking the server.
+    private var rejected: String?
     private let fetch: ServerFetch
-    private let changed: @Sendable (GrimmoryAccess) -> Void
+    private let changed: @Sendable (GrimmoryAccess) async -> Void
 
-    init(access: GrimmoryAccess, fetch: ServerFetch, changed: @escaping @Sendable (GrimmoryAccess) -> Void) {
+    init(
+        access: GrimmoryAccess, fetch: ServerFetch,
+        changed: @escaping @Sendable (GrimmoryAccess) async -> Void
+    ) {
         self.access = access
         self.fetch = fetch
         self.changed = changed
@@ -991,21 +1006,38 @@ actor AccessGuard {
         if !force, access.usable() { return access.token }
         if let ongoing { return try await ongoing.value.token }
         let old = access
-        let task = Task { [fetch] in
+        // Empty: refused in an earlier run (see below) - no request until the next sign-in.
+        if old.refreshToken.isEmpty || old.refreshToken == rejected { throw SourceError.signedOut(fetch.source) }
+        let task = Task { [fetch, changed] in
+            let time = await MainActor.run { BackgroundTime("Grimmory refresh") }
+            defer { Task { @MainActor in time.end() } }
             let answer = try await fetch.json(
                 GrimmoryResponses.Login.self,
                 try fetch.request(
                     "api/v1/auth/refresh", method: "POST",
                     json: GrimmoryResponses.RefreshBody(refreshToken: old.refreshToken)))
-            return GrimmoryAccess(
+            let new = GrimmoryAccess(
                 token: answer.accessToken, refreshToken: answer.refreshToken,
                 flow: GrimmoryAccess.flow(from: answer.expires))
+            await changed(new)
+            return new
         }
         ongoing = task
         defer { ongoing = nil }
-        let new = try await task.value
+        let new: GrimmoryAccess
+        do {
+            new = try await task.value
+        } catch SourceError.signedOut(let source) {
+            rejected = old.refreshToken
+            Diagnostics.network.error("Grimmory: refresh token rejected — sign in again")
+            // Stored as well: `rejected` lived only in memory, and every launch sent the dead
+            // token once more - five launches and Grimmory locked the account for 15 minutes.
+            let refused = GrimmoryAccess(token: old.token, refreshToken: "", flow: old.flow)
+            access = refused
+            await changed(refused)
+            throw SourceError.signedOut(source)
+        }
         access = new
-        changed(new)
         Diagnostics.step(
             "Grimmory: access refreshed, valid until \(new.flow)", since: nil, area: "Source")
         return new.token

@@ -20,6 +20,13 @@ struct DisruptionBanner: View {
     @Environment(NetworkWatch.self) private var network
     @Environment(\.accessibilityReduceMotion) private var calm
     @State private var account = false
+    /// "Sign in again": straight to that account's page instead of the list.
+    @State private var signIn: SignInTarget?
+
+    private struct SignInTarget: Identifiable {
+        let slot: AccountSlot
+        var id: AccountSlot { slot }
+    }
     @State private var running = false
 
     /// One banner instead of four: without network the status banner says so alone; if all
@@ -59,6 +66,14 @@ struct DisruptionBanner: View {
                                 Text(app: "disruption.certificate")
                             }
                             .disabled(running)
+                        } else if let state, state.phase == .expired {
+                            // A 401 does not go away by trying again: the only way out is a new
+                            // sign-in, so that is the button (device report 23.12.).
+                            Button {
+                                signIn = SignInTarget(slot: state.slot)
+                            } label: {
+                                Text(app: "disruption.signIn")
+                            }
                         } else {
                             Button {
                                 Task {
@@ -84,6 +99,19 @@ struct DisruptionBanner: View {
             .padding(.top, 8)
             .sheet(isPresented: $account) {
                 AccountsView()
+            }
+            .sheet(
+                item: $signIn,
+                onDismiss: {
+                    // Signed in again: whatever waited in the queue goes out now, not at the
+                    // next network change.
+                    Task {
+                        await accounts.verify()
+                        await inventory.supply()
+                    }
+                }
+            ) { target in
+                AccountsView(start: .account(target.slot))
             }
         }
     }
