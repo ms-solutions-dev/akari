@@ -32,6 +32,14 @@ public struct Reader: Identifiable, Sendable {
     public var marks: [PageMark] = []
     /// The title's bookmarks - `nil` where the app keeps none (previews, tests).
     public var bookmarks: BookmarkBridge?
+    /// Where direction, double spread and width are remembered: the series, and for a volume
+    /// without one (one-shot, imported CBZ) the title itself - before, its choice was
+    /// forgotten on every opening and the menu always showed "Auto".
+    public var presetKey: String? { series ?? "titel:" + id }
+    /// Reading time: where reading begins (the opening page) and whether the strip is shown.
+    /// Not a position report - opening must not write a reading state.
+    public var opened: (@MainActor @Sendable (_ page: Int) -> Void)?
+    public var stripShown: (@MainActor @Sendable (Bool) -> Void)?
     /// The volume is entirely on the device - then there is no "Keep volume" toast.
     public let keep: Bool
     /// A page was reached - `completed` if it was the last.

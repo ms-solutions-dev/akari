@@ -73,7 +73,7 @@ struct NotebookView: View {
     private func row(_ entry: Notebook.Entry, _ mark: Bookmark) -> some View {
         let title = inventory.title(entry.title)
         return Button {
-            if let title { reader.openAfterClosing(title, at: mark.position) }
+            if let title { reader.open(title, at: mark.position) }
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 if let title {
@@ -101,14 +101,21 @@ struct NotebookView: View {
                             .foregroundStyle(ColorTheme.typography.color)
                             .lineLimit(4)
                     }
+                    if title == nil {
+                        // Said instead of a tap that does nothing.
+                        Label(app: "notebook.unavailable", systemImage: "icloud.slash")
+                            .font(.caption)
+                            .foregroundStyle(ColorTheme.muted.color)
+                    }
                 }
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // A title no catalog delivers any more (account gone) cannot open; its note stays readable.
-        .disabled(title == nil)
+        // A title no catalog delivers any more (account gone) cannot open; its note stays readable
+        // (not `disabled`: that would grey the note as well).
+        .allowsHitTesting(title != nil)
     }
 
     /// Filter and search, apart from the view so it can be tested: the search looks at

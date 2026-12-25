@@ -12,8 +12,8 @@ import Testing
         #expect(Set(AccountSlot.CodingKeys.allCases.map(\.rawValue)) == ["anbieter", "nummer"])
         #expect(
             Set(Profile.CodingKeys.allCases.map(\.rawValue)) == [
-                "angelegt", "farbe", "geschuetzt", "geteiltVon", "hoechstalter", "id", "name", "wolke",
-                "wolkenabgleich",
+                "angelegt", "farbe", "geschuetzt", "geteiltVon", "hoechstalter", "id", "name", "ohneFreigabeAus",
+                "wolke", "wolkenabgleich",
             ])
     }
 

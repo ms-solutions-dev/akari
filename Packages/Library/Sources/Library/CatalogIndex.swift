@@ -468,9 +468,12 @@ public final class CatalogIndex: Sendable {
     /// The genres of a kind (or all) by frequency, with the count per kind and three youngest
     /// covers for the foremost — the genre row of the library. Fewer than two genres empty, like
     /// ``Shelf/genres(_:)``.
-    public func genreOverview(kind: Kind?, maxAge: Int?, withCovers: Int = 12) throws -> [Shelf.Genre] {
+    public func genreOverview(
+        kind: Kind?, maxAge: Int?, hidesUnrated: Bool = false, withCovers: Int = 12
+    ) throws -> [Shelf.Genre] {
         var base = CatalogQuery(kind: kind)
         base.maxAge = maxAge
+        base.hidesUnrated = hidesUnrated
         let all = try facet(.genre, base, atMost: 500)
         guard all.count >= 2 else { return [] }
         var perKind: [String: [Kind: Int]] = [:]
@@ -510,12 +513,13 @@ public final class CatalogIndex: Sendable {
 
     /// The authors of a kind (or all) with their count per kind — the authors view.
     public func authorOverview(
-        kind: Kind?, maxAge: Int?
+        kind: Kind?, maxAge: Int?, hidesUnrated: Bool = false
     ) throws -> [(name: String, count: [Kind: Int])] {
         var result: [String: [Kind: Int]] = [:]
         for a in kind.map({ [$0] }) ?? Kind.allCases {
             var q = CatalogQuery(kind: a)
             q.maxAge = maxAge
+            q.hidesUnrated = hidesUnrated
             for w in try facet(.author, q, atMost: 100_000) {
                 result[w.value, default: [:]][a] = w.count
             }

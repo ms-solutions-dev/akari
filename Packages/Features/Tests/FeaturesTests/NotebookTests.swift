@@ -74,3 +74,27 @@ struct NotebookTests {
         #expect(NotebookView.filtered(all, filter: .books, query: "").count == 1)
     }
 }
+
+@Suite("Opening from the account sheet")
+@MainActor
+struct SheetOpeningTests {
+    @Test("While the sheet is open the title waits; when it closes, it opens at the place")
+    func queued() {
+        let reader = ReadCall()
+        let title = Title(
+            identifier: TitleID(source: SourceID(provider: .komga, server: "comics.example"), id: "kai"),
+            kind: .manga, name: "Möwen über dem Kai")
+        reader.sheetAbove = true
+        reader.open(title, at: .page(12, from: 80))
+        #expect(reader.title == nil)
+        #expect(reader.queued?.title == title)
+        reader.sheetClosed()
+        #expect(reader.title == title)
+        #expect(reader.take(title.identifier)?.position == .page(12, from: 80))
+        #expect(reader.queued == nil)
+        // Without a sheet it opens at once.
+        reader.title = nil
+        reader.open(title)
+        #expect(reader.title == title)
+    }
+}

@@ -28,6 +28,8 @@ public struct Shelf: Sendable, Hashable {
     public let extracts: [LibraryExtract]
     /// The limit of the child profile — `nil` means: everything.
     public let maxAge: Int?
+    /// With ``maxAge``: titles without a rating are hidden too (``Profile/hidesUnrated``).
+    public let hidesUnrated: Bool
     public let capabilities: [SourceID: Capabilities]
     /// What is held on the device — the "Keep" filter. Filled by the offline store.
     public let keep: Set<TitleID>
@@ -60,11 +62,13 @@ public struct Shelf: Sendable, Hashable {
         extracts: [LibraryExtract], capabilities: [SourceID: Capabilities] = [:],
         keep: Set<TitleID> = [], saved: [SaveTarget] = [],
         bookSeriesList: Set<Kind> = Shelf.bookSeriesDefault,
-        maxAge: Int? = nil, now: Date = Date()
+        maxAge: Int? = nil, hidesUnrated: Bool = false, now: Date = Date()
     ) {
-        let extracts = maxAge.map { limit in extracts.map { $0.withinLimit(until: limit) } } ?? extracts
+        let extracts =
+            maxAge.map { limit in extracts.map { $0.withinLimit(until: limit, unrated: !hidesUnrated) } } ?? extracts
         self.extracts = extracts
         self.maxAge = maxAge
+        self.hidesUnrated = hidesUnrated
         self.capabilities = capabilities
         self.keep = keep
         self.saved = saved
@@ -100,6 +104,7 @@ public struct Shelf: Sendable, Hashable {
     ) {
         self.extracts = extracts ?? copying.extracts
         self.maxAge = copying.maxAge
+        self.hidesUnrated = copying.hidesUnrated
         self.capabilities = copying.capabilities
         self.keep = keep ?? copying.keep
         self.saved = saved ?? copying.saved
@@ -261,7 +266,7 @@ public struct Shelf: Sendable, Hashable {
     public func with(bookSeriesList: Set<Kind>) -> Shelf {
         Shelf(
             extracts: extracts, capabilities: capabilities, keep: keep, saved: saved,
-            bookSeriesList: bookSeriesList, maxAge: maxAge,
+            bookSeriesList: bookSeriesList, maxAge: maxAge, hidesUnrated: hidesUnrated,
             now: now)
     }
 
@@ -326,7 +331,7 @@ public struct Shelf: Sendable, Hashable {
         return Shelf(
             extracts: new, capabilities: capabilities, keep: keep, saved: saved,
             bookSeriesList: bookSeriesList,
-            maxAge: maxAge, now: now)
+            maxAge: maxAge, hidesUnrated: hidesUnrated, now: now)
     }
 
     /// When an entry was last read — for a series the youngest volume.
@@ -1028,10 +1033,15 @@ public struct Filtering: Sendable, Hashable, Codable {
 extension LibraryExtract {
     /// The same extract without everything above the limit: series by their rating, titles
     /// by their own and that of their series; without a rating free.
-    func withinLimit(until limit: Int) -> LibraryExtract {
-        let blockedSeries = Set(seriesList.filter { ($0.ageRating ?? 0) > limit }.map(\.identifier))
+    func withinLimit(until limit: Int, unrated: Bool = true) -> LibraryExtract {
+        // Without a rating: free (0), or - strict - above every limit.
+        let missing = unrated ? 0 : Int.max
+        let blockedSeries = Set(seriesList.filter { ($0.ageRating ?? missing) > limit }.map(\.identifier))
+        // A volume without its own rating takes its series' (strict mode: a rated series counts).
+        let seriesRating = Dictionary(
+            seriesList.compactMap { s in s.ageRating.map { (s.identifier, $0) } }, uniquingKeysWith: { a, _ in a })
         let title = title.filter { t in
-            (t.ageRating ?? 0) <= limit
+            (t.ageRating ?? t.series.flatMap { seriesRating[$0.identifier] } ?? missing) <= limit
                 && !(t.series.map { blockedSeries.contains($0.identifier) } ?? false)
         }
         let allowed = Set(title.map(\.identifier))

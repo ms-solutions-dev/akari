@@ -105,6 +105,8 @@ struct SleepSheet: View {
 struct NightView: View {
     let player: Player
     let close: () -> Void
+    /// "Change timer": back to the sheet with the durations.
+    var change: (() -> Void)? = nil
     @State private var clock = Date()
 
     /// Dim red-grey: readable in the dark without waking anyone.
@@ -153,6 +155,13 @@ struct NightView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                if let change {
+                    Button(action: change) {
+                        Text(app: "player.night.change")
+                            .font(.callout.weight(.semibold))
+                            .frame(minHeight: TapTarget.atLeast)
+                    }
+                }
             }
             .padding(24)
             .foregroundStyle(Self.ink)

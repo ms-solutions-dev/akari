@@ -38,6 +38,9 @@ public struct Profile: Sendable, Hashable, Codable, Identifiable {
     public var sharedBy: String?
     /// Whether the reader wants sync via iCloud for this profile (default: yes).
     public var cloudSync: Bool
+    /// Child profile: titles without any age rating are hidden too. OPDS, WebDAV and the
+    /// device never carry one, so without this a child saw everything there.
+    public var hidesUnrated: Bool
 
     /// The three levels "For a child" offers — Komga knows 10–18, ABS only "explicit"
     /// (= 18); 6/12/16 are the FSK levels parents know here.
@@ -46,7 +49,7 @@ public struct Profile: Sendable, Hashable, Codable, Identifiable {
     public init(
         id: Int, name: String, color: String, maxAge: Int? = nil, protected: Bool = false,
         created: Date = Date(), cloud: ZoneID? = nil, sharedBy: String? = nil,
-        cloudSync: Bool = true
+        cloudSync: Bool = true, hidesUnrated: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -57,6 +60,7 @@ public struct Profile: Sendable, Hashable, Codable, Identifiable {
         self.cloud = cloud
         self.sharedBy = sharedBy
         self.cloudSync = cloudSync
+        self.hidesUnrated = hidesUnrated
     }
 
     /// Lists from before cloud sync do not know the three cloud fields — they stay readable.
@@ -71,6 +75,7 @@ public struct Profile: Sendable, Hashable, Codable, Identifiable {
         cloud = try c.decodeIfPresent(ZoneID.self, forKey: .cloud)
         sharedBy = try c.decodeIfPresent(String.self, forKey: .sharedBy)
         cloudSync = try c.decodeIfPresent(Bool.self, forKey: .cloudSync) ?? true
+        hidesUnrated = try c.decodeIfPresent(Bool.self, forKey: .hidesUnrated) ?? false
     }
 
     /// Whether this is an accepted profile — the zone belongs to another Apple ID.
@@ -112,5 +117,6 @@ public struct Profile: Sendable, Hashable, Codable, Identifiable {
         case cloud = "wolke"
         case sharedBy = "geteiltVon"
         case cloudSync = "wolkenabgleich"
+        case hidesUnrated = "ohneFreigabeAus"
     }
 }

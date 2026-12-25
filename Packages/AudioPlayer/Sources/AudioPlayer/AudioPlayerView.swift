@@ -164,7 +164,12 @@ public struct AudioPlayerView: View {
         }
         .overlay {
             if night, player.sleep != nil {
-                NightView(player: player) { withAnimation(Motion.soft(calm)) { night = false } }
+                NightView(
+                    player: player, close: { withAnimation(Motion.soft(calm)) { night = false } },
+                    change: {
+                        night = false
+                        sleepOpen = true
+                    })
                     .transition(.opacity)
             }
         }
@@ -395,7 +400,20 @@ public struct AudioPlayerView: View {
             .accessibilityLabel(Text(app: "player.sleep"))
             .accessibilityAction(named: Text(app: "player.sleep")) { sleepOpen = true }
             if let bridge = player.audiobook?.bookmarks {
-                Button {
+                // Tap sets a bookmark at the second heard, a long press opens the menu with the
+                // list - a menu with a primary action, not a button with an extra gesture (that
+                // one set a bookmark on letting go after the long press as well).
+                Menu {
+                    Button {
+                        bookmarksOpen = true
+                    } label: {
+                        Label(app: "bookmarks.title", systemImage: "list.bullet")
+                    }
+                } label: {
+                    Image(systemName: bridge.list().isEmpty ? "bookmark" : "bookmark.fill")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: TapTarget.atLeast)
+                } primaryAction: {
                     let label = PlayRules.clock(player.time)
                     if let mark = bridge.toggle(.second(player.time, from: player.duration), label) {
                         Haptics.success()
@@ -403,13 +421,7 @@ public struct AudioPlayerView: View {
                     } else {
                         Haptics.selection()
                     }
-                } label: {
-                    Image(systemName: bridge.list().isEmpty ? "bookmark" : "bookmark.fill")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: TapTarget.atLeast)
                 }
-                // Tap sets a bookmark at the second heard, a long press shows them all.
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in bookmarksOpen = true })
                 .accessibilityLabel(Text(app: "bookmarks.add"))
                 .accessibilityAction(named: Text(app: "bookmarks.title")) { bookmarksOpen = true }
             }

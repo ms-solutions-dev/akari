@@ -28,6 +28,7 @@ struct SeriesDetailView: View {
     @Environment(\.dynamicTypeSize) private var fontSize
     @Environment(\.horizontalSizeClass) private var width
     @State private var question = false
+    @State private var unreadQuestion = false
 
     var body: some View {
         if let series = inventory.series(identifier) {
@@ -50,6 +51,13 @@ struct SeriesDetailView: View {
                                     Label(app: "series.allRead", systemImage: "checkmark.circle")
                                 }
                             }
+                            if inventory.hasProgress(series.identifier) {
+                                Button {
+                                    unreadQuestion = true
+                                } label: {
+                                    Label(app: "series.allUnread", systemImage: "circle")
+                                }
+                            }
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
@@ -57,6 +65,7 @@ struct SeriesDetailView: View {
                     }
                 }
                 .markAllReadQuestion(series, isPresented: $question)
+                .markAllUnreadQuestion(series, isPresented: $unreadQuestion)
         } else {
             EmptyState(glyph: "questionmark.square.dashed", title: Text(app: "error.notFound"))
         }

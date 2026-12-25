@@ -110,6 +110,23 @@ struct KeepButton: View {
                             verbatim: KeepButton.audiobookPhrase(
                                 title, volume: audiobookQuestion, onTheGo: onTheGo))
                     }
+                case .disrupted(let reason):
+                    // Said, not hidden behind "Download": waiting for Wi-Fi after "keep on the go",
+                    // or broken off - a tap starts it now.
+                    let waits = reason == StockService.waitsForWiFi
+                    Button {
+                        requestKeep()
+                    } label: {
+                        if chip {
+                            Chip(
+                                Text(app: waits ? "keep.waitsForWiFi" : "keep.disrupted"),
+                                glyph: waits ? "wifi" : "arrow.clockwise.circle", active: false)
+                        } else {
+                            Label(
+                                app: waits ? "keep.waitsForWiFi" : "keep.disrupted",
+                                systemImage: waits ? "wifi" : "arrow.clockwise.circle")
+                        }
+                    }
                 default:
                     Button {
                         requestKeep()
@@ -208,6 +225,12 @@ struct KeepMark: View {
             KeepRing(fraction: stock.progress(identifier)?.fraction ?? fraction)
                 .padding(2)
                 .background(theme.paper.color.opacity(0.85), in: Circle())
+        case .disrupted(let reason):
+            Image(systemName: reason == StockService.waitsForWiFi ? "wifi.circle.fill" : "exclamationmark.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(theme.accent.color, theme.paper.color)
+                .accessibilityLabel(
+                    Text(app: reason == StockService.waitsForWiFi ? "keep.waitsForWiFi" : "keep.disrupted"))
         default:
             EmptyView()
         }

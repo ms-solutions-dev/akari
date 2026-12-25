@@ -54,14 +54,38 @@ public struct ReadingSession: Sendable, Codable, Hashable, Identifiable {
         case completed = "abgeschlossen"
         case name
     }
+
+    /// How the session falls on calendar days: its reading time split in proportion to the
+    /// wall-clock span on each day. A session from 23:10 to 00:40 belongs to both days, not
+    /// only to the one it ended on (before: "read yesterday evening" showed an empty
+    /// yesterday).
+    public func days(calendar: Calendar = .current) -> [(day: Date, share: Double)] {
+        let first = calendar.startOfDay(for: startTime)
+        let last = calendar.startOfDay(for: end)
+        let span = end.timeIntervalSince(startTime)
+        guard first < last, span > 0 else { return [(last, 1)] }
+        var parts: [(day: Date, share: Double)] = []
+        var day = first
+        while day <= last {
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            let overlap = min(end, next).timeIntervalSince(max(startTime, day))
+            if overlap > 0 { parts.append((day, overlap / span)) }
+            day = next
+        }
+        return parts.isEmpty ? [(last, 1)] : parts
+    }
 }
 
 /// Counts reading time from a reader's state reports, and separates reading from page
 /// turning and pauses by the gap between two reports:
 ///
-/// - **Comic/PDF:** 5 s to 5 min between two pages is reading (it used to be 8 s, but an
-///   action page is done in five seconds). Faster is page turning (searching, skipping),
-///   slower is a pause; neither counts.
+/// - **Comic/PDF, paged:** 2 s to 5 min between two pages is reading (it was 5 s, and before
+///   that 8 s - but an action page is done in two). Faster is page turning, slower a pause.
+/// - **Webtoon strip** (``strip``): the "pages" are slices of about a screen or less that
+///   pass every one to four seconds while reading, so a minimum gap per report discarded
+///   nearly everything (device test 23.12.: a manhwa evening, nothing in the statistics).
+///   There every gap up to 5 min counts; only a jump (more than ``jump`` slices in one report:
+///   scrubber, "to start") and fast scrolling (less than ``skim`` per slice) do not.
 /// - **Book:** 20 s to 10 min between two position reports.
 /// - **Audiobook:** the player reports every 15 s while playing; a gap up to 45 s is
 ///   listening, and the gap itself is counted (not the track time, which jumps when
@@ -78,7 +102,7 @@ public struct ReadingTimeCounter: Sendable {
 
         public static func `for`(_ kind: Kind) -> Thresholds {
             switch kind {
-            case .manga: Thresholds(atLeast: 5, atMost: 5 * 60)
+            case .manga: Thresholds(atLeast: 2, atMost: 5 * 60)
             case .book: Thresholds(atLeast: 20, atMost: 10 * 60)
             case .audiobook, .podcast: Thresholds(atLeast: 0, atMost: 45)
             }
@@ -87,6 +111,13 @@ public struct ReadingTimeCounter: Sendable {
 
     /// Shorter does not count as a session: opening by accident is not reading.
     public static let minimumSession: TimeInterval = 30
+    /// In the strip, more slices than this in one report are a jump, not reading.
+    public static let jump = 10
+    /// In the strip, less time than this per slice is scrolling past, not reading.
+    public static let skim: TimeInterval = 0.35
+
+    /// The comic reader shows the vertical strip: count by slices (see above).
+    public var strip = false
 
     public let identifier: TitleID
     public let kind: Kind
@@ -126,7 +157,7 @@ public struct ReadingTimeCounter: Sendable {
                 done = ongoing
                 session = nil
                 first = nil
-            } else if spacing >= thresholds.atLeast, spacing > 0 {
+            } else if counts(spacing, from: last.spot, to: spot) {
                 if session == nil {
                     session = ReadingSession(
                         identifier: identifier, kind: kind, startTime: last.time, end: now, readingTime: 0,
@@ -147,8 +178,40 @@ public struct ReadingTimeCounter: Sendable {
         return done
     }
 
-    /// When the reader closes: the session, if it was one.
-    public mutating func finish() -> ReadingSession? {
+    /// Whether a gap between two reports is reading.
+    private func counts(_ spacing: TimeInterval, from: ReadingState.Position, to: ReadingState.Position) -> Bool {
+        guard spacing > 0 else { return false }
+        guard strip, case .page(let a, _) = from, case .page(let b, _) = to else {
+            return spacing >= thresholds.atLeast
+        }
+        let slices = abs(b - a)
+        if slices > ReadingTimeCounter.jump { return false }
+        return spacing / Double(max(slices, 1)) >= ReadingTimeCounter.skim
+    }
+
+    /// The first report: where reading begins, before the first page change - the time on
+    /// the opening page counts from here (before: only from the first turn on).
+    public mutating func begin(_ spot: ReadingState.Position, now: Date) {
+        guard last == nil else { return }
+        last = (now, spot)
+    }
+
+    /// When the reader closes: the session, if it was one. With `now` the time on the last
+    /// page counts as well, if it is no pause (before: whatever was read on the final page
+    /// was lost).
+    public mutating func finish(now: Date? = nil) -> ReadingSession? {
+        if let now, let last {
+            let spacing = now.timeIntervalSince(last.time)
+            if spacing > 0, spacing <= thresholds.atMost, kind.isAudible || spacing >= thresholds.atLeast || strip {
+                if session == nil {
+                    session = ReadingSession(
+                        identifier: identifier, kind: kind, startTime: last.time, end: now, readingTime: 0,
+                        name: name)
+                }
+                session?.readingTime += spacing
+                session?.end = now
+            }
+        }
         let s = ongoing
         session = nil
         last = nil
@@ -488,7 +551,9 @@ public struct ReadingStatistics: Sendable, Hashable {
         titleValues = ReadingStatistics.titleValues(included)
 
         var perDay: [Date: TimeInterval] = [:]
-        for s in included { perDay[calendar.startOfDay(for: s.end), default: 0] += s.readingTime }
+        for s in included {
+            for part in s.days(calendar: calendar) { perDay[part.day, default: 0] += s.readingTime * part.share }
+        }
         let firstDay = start ?? perDay.keys.min() ?? today
         var days: [Day] = []
         var day = firstDay
@@ -500,7 +565,7 @@ public struct ReadingStatistics: Sendable, Hashable {
         self.days = days
 
         // The streak counts over all sessions, not just the period: it is a run.
-        var allDays = Set(sessions.map { calendar.startOfDay(for: $0.end) })
+        var allDays = Set(sessions.flatMap { $0.days(calendar: calendar).map(\.day) })
         var series = 0
         var probe = today
         if !allDays.contains(today), let yesterday = calendar.date(byAdding: .day, value: -1, to: today) {

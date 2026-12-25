@@ -19,6 +19,7 @@ struct StorageView: View {
     @State private var cache: Int64?
     @State private var cover: Int?
     @State private var limit: Double = Double(Cache.limit()) / Double(1 << 30)
+    @State private var deleteAllQuestion = false
 
     var body: some View {
         let entries = stock.entries.values.sorted { $0.since > $1.since }
@@ -30,10 +31,7 @@ struct StorageView: View {
                         .foregroundStyle(ColorTheme.muted.color)
                 } else {
                     ForEach(entries) { e in
-                        line(e)
-                            // "Interrupted - tap again" had nothing to tap (Fable 23.12.).
-                            .contentShape(Rectangle())
-                            .onTapGesture { resume(e) }
+                        row(e)
                             // Delete is red: the theme accent used to tint the
                             // swipe button.
                             .swipeActions(edge: .trailing, allowsFullSwipe: !profile.kind) {
@@ -55,6 +53,36 @@ struct StorageView: View {
                         Text(app: "storage.keep.sum")
                     }
                     .font(.subheadline.weight(.medium))
+                    // Line by line was the only way: a hundred chapters, a hundred swipes.
+                    if !profile.kind {
+                        let read = finishedReading(entries)
+                        if !read.isEmpty {
+                            Button(role: .destructive) {
+                                for e in read { stock.release(e.identifier) }
+                                Haptics.success()
+                            } label: {
+                                Text(
+                                    verbatim: Phrase.from(
+                                        "storage.deleteRead", read.count,
+                                        Formats.bytes(read.reduce(0) { $0 + $1.size })))
+                            }
+                        }
+                        Button(role: .destructive) {
+                            deleteAllQuestion = true
+                        } label: {
+                            Text(app: "storage.deleteAll")
+                        }
+                        .confirmationDialog(
+                            Text(app: "storage.deleteAll.question"), isPresented: $deleteAllQuestion,
+                            titleVisibility: .visible
+                        ) {
+                            Button(role: .destructive) {
+                                for e in entries { stock.release(e.identifier) }
+                            } label: {
+                                Text(app: "storage.deleteAll")
+                            }
+                        }
+                    }
                 }
             } header: {
                 Text(app: "storage.keep")
@@ -124,6 +152,27 @@ struct StorageView: View {
     }
 
     /// An interrupted download starts again where its `.teil` files stopped.
+    /// A finished download leads to its title; an interrupted one starts again on a tap
+    /// ("Interrupted - tap again" had nothing to tap, Fable 23.12.).
+    @ViewBuilder
+    private func row(_ e: KeptItem) -> some View {
+        if case .disrupted = e.state {
+            line(e)
+                .contentShape(Rectangle())
+                .onTapGesture { resume(e) }
+                .accessibilityAddTraits(.isButton)
+        } else if e.done, inventory.title(e.identifier) != nil {
+            NavigationLink(value: Target.title(e.identifier)) { line(e) }
+        } else {
+            line(e)
+        }
+    }
+
+    /// Downloads whose title is read to the end - what "Delete read" removes.
+    private func finishedReading(_ entries: [KeptItem]) -> [KeptItem] {
+        entries.filter { $0.done && inventory.readingState($0.identifier)?.completed == true }
+    }
+
     private func resume(_ e: KeptItem) {
         guard case .disrupted = e.state, let title = inventory.title(e.identifier),
             let source = inventory.source(e.identifier.source)

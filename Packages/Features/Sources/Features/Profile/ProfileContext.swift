@@ -85,7 +85,7 @@ public final class ProfileContext {
         let inventory = LibraryService(
             persistence: LibraryStore(folder: persistence.inventory), savedList: savedList,
             settings: persistence.settings, queue: Queue(folder: persistence.progress),
-            maxAge: profile.maxAge, catalog: ProfileContext.catalog(persistence.catalog)
+            maxAge: profile.maxAge, hidesUnrated: profile.kind && profile.hidesUnrated, catalog: ProfileContext.catalog(persistence.catalog)
         ) { accounts.allSources + [device] }
         return ProfileContext(
             profile: profile, persistence: persistence, accounts: accounts, inventory: inventory,

@@ -99,6 +99,23 @@ struct BookReaderBridgeTests {
 
 @Suite("Reading-time measuring points")
 struct ReadingTimeTests {
+    @Test("The profile's switch off: the reporter counts nothing, also not on closing")
+    @MainActor
+    func switchOff() {
+        let store = UserDefaults(suiteName: "lesezeit-\(UUID().uuidString)")!
+        store.set(false, forKey: PositionReporter.recordKey)
+        let log = ReadingTimeLog(file: nil)
+        let reporter = PositionReporter()
+        reporter.log = log
+        reporter.settings = store
+        let identifier = TitleID(source: SourceID(provider: .komga, server: "comics.example"), id: "strip")
+        reporter.strip = true
+        reporter.begin(.page(1, from: 900), for: identifier)
+        reporter.report(2, from: 900, for: identifier, completed: false)
+        reporter.finish()
+        #expect(log.sessions.isEmpty)
+    }
+
     @Test("The span of a session: pages, seconds, otherwise percent")
     func span() {
         #expect(

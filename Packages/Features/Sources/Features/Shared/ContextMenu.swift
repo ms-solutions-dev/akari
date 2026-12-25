@@ -142,6 +142,7 @@ struct SeriesMenu: ViewModifier {
     @Environment(ReadCall.self) private var reader
     @Environment(Notices.self) private var notices
     @State private var question = false
+    @State private var unreadQuestion = false
 
     func body(content: Content) -> some View {
         let state = inventory.seriesState(series.identifier)
@@ -174,8 +175,16 @@ struct SeriesMenu: ViewModifier {
                         Label(app: "series.allRead", systemImage: "checkmark.circle")
                     }
                 }
+                if inventory.hasProgress(series.identifier) {
+                    Button {
+                        unreadQuestion = true
+                    } label: {
+                        Label(app: "series.allUnread", systemImage: "circle")
+                    }
+                }
             }
             .markAllReadQuestion(series, isPresented: $question)
+            .markAllUnreadQuestion(series, isPresented: $unreadQuestion)
     }
 }
 
@@ -205,6 +214,16 @@ struct ReadingStatusSwitch: View {
                 }
             } label: {
                 Label(appKey: title.kind.asReadKey, systemImage: "checkmark.circle")
+            }
+            if title.series != nil {
+                Button {
+                    notices.tryRun {
+                        try await inventory.readUpTo(title.identifier)
+                        Haptics.success()
+                    }
+                } label: {
+                    Label(app: "menu.readUpTo", systemImage: "checkmark.circle.badge.questionmark")
+                }
             }
         }
         if status == .started {
@@ -307,6 +326,11 @@ struct SaveChip: View {
 }
 
 extension View {
+    /// The confirmation before "Mark series as unread".
+    func markAllUnreadQuestion(_ series: Series, isPresented: Binding<Bool>) -> some View {
+        modifier(MarkAllUnreadQuestion(series: series, isPresented: isPresented))
+    }
+
     /// The confirmation before "All read"; it writes volume by volume to the server.
     func markAllReadQuestion(_ series: Series, isPresented: Binding<Bool>) -> some View {
         modifier(MarkAllReadQuestion(series: series, isPresented: isPresented))
@@ -332,6 +356,32 @@ private struct MarkAllReadQuestion: ViewModifier {
                 }
             } label: {
                 Text(app: "series.allRead")
+            }
+            Button(role: .cancel) {
+            } label: {
+                Text(app: "action.cancel")
+            }
+        } message: {
+            Text(verbatim: series.name)
+        }
+    }
+}
+
+private struct MarkAllUnreadQuestion: ViewModifier {
+
+    let series: Series
+    @Binding var isPresented: Bool
+    @Environment(LibraryService.self) private var inventory
+    @Environment(Notices.self) private var notices
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            Text(app: "series.allUnread.question"), isPresented: $isPresented, titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                notices.tryRun { try await inventory.allUnread(series.identifier) }
+            } label: {
+                Text(app: "series.allUnread")
             }
             Button(role: .cancel) {
             } label: {

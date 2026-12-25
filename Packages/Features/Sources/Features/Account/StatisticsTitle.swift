@@ -303,7 +303,7 @@ struct StatisticsTitleView: View {
             if let title {
                 Section {
                     Button {
-                        reader.openAfterClosing(title)
+                        reader.open(title)
                     } label: {
                         Text(appKey: StatisticsTitleView.buttonKey(title, state: state))
                             .frame(maxWidth: .infinity, minHeight: 28)

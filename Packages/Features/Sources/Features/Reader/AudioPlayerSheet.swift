@@ -57,6 +57,13 @@ struct AudioPlayerSheet: View {
                         .font(Typography.title(.title3))
                         .multilineTextAlignment(.center)
                     ProgressView()
+                    // As in the book reader: a way out besides the drag gesture.
+                    Button {
+                        close()
+                    } label: {
+                        Text(app: "action.cancel")
+                    }
+                    .padding(.top, 8)
                 }
                 .padding(32)
             }

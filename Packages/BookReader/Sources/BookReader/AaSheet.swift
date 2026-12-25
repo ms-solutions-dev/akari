@@ -77,7 +77,7 @@ struct AaSheet: View {
                     Section {
                         Picker(selection: $style.columns) {
                             ForEach(ReadingStyle.ColumnChoice.allCases) { choice in
-                                Text(app: "book.columns.\(choice.rawValue)").tag(choice)
+                                Text(appKey: "book.columns." + choice.rawValue).tag(choice)
                             }
                         } label: {
                             Label(app: "book.columns", systemImage: "rectangle.split.2x1")

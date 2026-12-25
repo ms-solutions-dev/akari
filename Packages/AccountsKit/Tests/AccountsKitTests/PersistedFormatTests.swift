@@ -42,6 +42,6 @@ private enum Golden {
     static let komga =
         #"{"komga":{"_0":{"email":"a@b.example","nutzerId":"u1","rollen":["PAGE_STREAMING"],"schluessel":"k","schluesselId":"kid","server":"https:\/\/comics.example"}}}"#
     static let profiles =
-        #"{"angelegt":7000000,"farbe":"tinte","geschuetzt":true,"geteiltVon":"alex@example.com","hoechstalter":12,"id":2,"name":"Sam","wolkenabgleich":false}"#
+        #"{"angelegt":7000000,"farbe":"tinte","geschuetzt":true,"geteiltVon":"alex@example.com","hoechstalter":12,"id":2,"name":"Sam","ohneFreigabeAus":false,"wolkenabgleich":false}"#
     static let slot = #"{"anbieter":"komga","nummer":1}"#
 }

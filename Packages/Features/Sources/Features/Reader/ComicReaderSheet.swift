@@ -1,6 +1,7 @@
 import AccountsKit
 import Bedrock
 import ComicReader
+import Device
 import DesignSystem
 import Library
 import NetworkLocation
@@ -36,6 +37,10 @@ struct ComicReaderSheet: View {
     @State private var conflict: (here: ReadingState, there: ReadingState)?
     /// Rebuilds the reader at another start — "Go there" from ``ElsewhereHint``.
     @State private var generation = 0
+    /// A comic the server hands over as one file: being unpacked (fraction), or why not.
+    @State private var unpacking: Double?
+    @State private var unpackFailure: ComicUnpacker.Failure?
+    @State private var unpackError = false
 
     var body: some View {
         ZStack {
@@ -61,10 +66,30 @@ struct ComicReaderSheet: View {
                 // freezes the app.
                 .onChange(of: scene) { _, new in if new == .background { reporter.finish() } }
             } else if resolution == nil, title.kind == .manga {
-                ProgressView().tint(.white)
+                VStack(spacing: 24) {
+                    ProgressView().tint(.white)
+                    // As in the book reader: a way out besides the drag gesture.
+                    Button {
+                        close()
+                    } label: {
+                        Text(app: "action.cancel")
+                    }
+                    .foregroundStyle(.white)
+                }
+            } else if resolution != nil, needsUnpacking(title) {
+                UnpackingView(
+                    title: title, fraction: unpacking, unsupported: unpackFailure != nil, failed: unpackError,
+                    retry: { unpackError = false; generation += 1 }, close: { close() })
             } else if resolution != nil {
                 ReaderPreviewView(title: title)
             }
+        }
+        .task(id: "\(resolution != nil)-\(generation)") {
+            guard resolution != nil, needsUnpacking(title), unpackFailure == nil, !unpackError else { return }
+            await unpack(title)
+            // A changed state makes the body ask `ribbon` again, which now finds the pages.
+            generation += 1
+            prepareNext()
         }
         // The server is the truth: ask once before opening.
         .task {
@@ -110,15 +135,28 @@ struct ComicReaderSheet: View {
         let inBookSeries = title.series != nil
         let number = title.series?.volume
         let identifier = title.identifier
-        let count = if case .pages(let n) = title.scope { n } else { 0 }
+        var count = if case .pages(let n) = title.scope { n } else { 0 }
+        var content = source.content(title)
+        var files = stock.files(identifier)
+        var headerLines = source.headerLines()
+        var pageTransport = transport(identifier.source.provider)
+        if title.kind == .manga, case .file = content {
+            // One file from the server: read from the pages unpacked on the device.
+            guard let pages = ComicUnpacker.unpacked(identifier) else { return nil }
+            content = .pageStream(count: pages.count) { n in pages[min(max(n - 1, 0), pages.count - 1)] }
+            files = nil
+            headerLines = [:]
+            pageTransport = FileTransport()
+            count = pages.count
+        }
         var built = Reader.from(
-            source.content(title),
+            content,
             id: identifier.description,
             name: inBookSeries ? title.series?.name ?? title.name : title.name,
             subline: number.map { Formats.volume($0, from: nil) } ?? (inBookSeries ? title.name : nil),
-            files: stock.files(identifier),
-            headerLines: source.headerLines(),
-            transport: transport(identifier.source.provider),
+            files: files,
+            headerLines: headerLines,
+            transport: pageTransport,
             series: title.series?.identifier.description,
             serverDirection: title.readingDirection
                 ?? title.series.flatMap { inventory.series($0.identifier)?.readingDirection },
@@ -132,6 +170,8 @@ struct ComicReaderSheet: View {
                 stock.requestKeep(title, source: source, transport: transport(identifier.source.provider))
             })
         built?.bookmarks = notebook.bridge(for: title)
+        built?.opened = { [reporter] page in reporter.begin(.page(page, from: count), for: identifier) }
+        built?.stripShown = { [reporter] strip in reporter.strip = strip }
         return built
     }
 
@@ -142,6 +182,50 @@ struct ComicReaderSheet: View {
             let current = inventory.volumes(series.identifier).first(where: { $0.identifier.description == volume.id })
         else { return nil }
         return ReadAhead(inventory: inventory, stock: stock, network: network, transport: transport).offer(for: current)
+    }
+
+    /// The volume comes as one file and is not unpacked yet.
+    private func needsUnpacking(_ title: Title) -> Bool {
+        guard title.kind == .manga, let source = inventory.source(title.identifier.source),
+            case .file = source.content(title)
+        else { return false }
+        return ComicUnpacker.unpacked(title.identifier) == nil
+    }
+
+    private func unpack(_ title: Title) async {
+        guard let source = inventory.source(title.identifier.source) else { return }
+        unpacking = 0
+        do {
+            _ = try await ComicUnpacker.pages(
+                for: title.identifier, content: source.content(title), kept: stock.files(title.identifier),
+                headerLines: source.headerLines(), transport: transport(title.identifier.source.provider)
+            ) { fraction in Task { @MainActor in unpacking = fraction } }
+        } catch ComicUnpacker.Failure.unsupported {
+            unpackFailure = .unsupported
+        } catch {
+            unpackError = true
+        }
+        unpacking = nil
+    }
+
+    /// The next volume of the series is unpacked in the background, so the volume end goes
+    /// straight on (``next(to:)`` builds only from pages already there).
+    private func prepareNext() {
+        guard let series = title.series else { return }
+        let volumes = inventory.volumes(series.identifier)
+        guard let i = volumes.firstIndex(where: { $0.identifier == title.identifier }), i + 1 < volumes.count
+        else { return }
+        let proceed = volumes[i + 1]
+        guard needsUnpacking(proceed), let source = inventory.source(proceed.identifier.source) else { return }
+        let content = source.content(proceed)
+        let kept = stock.files(proceed.identifier)
+        let headerLines = source.headerLines()
+        let pageTransport = transport(proceed.identifier.source.provider)
+        Task.detached(priority: .utility) {
+            _ = try? await ComicUnpacker.pages(
+                for: proceed.identifier, content: content, kept: kept, headerLines: headerLines,
+                transport: pageTransport)
+        }
     }
 
     private func next(to volume: Reader) -> Reader? {
@@ -266,6 +350,10 @@ final class PositionReporter {
     private var counter: ReadingTimeCounter?
     private var recentlySaved: Date = .distantPast
     private var last: ReadingState.Position?
+    /// The comic reader shows the vertical strip; the counter then counts by slices.
+    var strip = false {
+        didSet { counter?.strip = strip }
+    }
 
     /// Minimum interval between two writes.
     static let spacing: TimeInterval = 2
@@ -297,7 +385,7 @@ final class PositionReporter {
     func finish() {
         planned?.cancel()
         planned = nil
-        if let session = counter?.finish() {
+        if let session = counter?.finish(now: Date()) {
             log?.save(session)
             Diagnostics.step(
                 "Reading time: \(Int(session.readingTime)) s, \(session.pages) pages, "
@@ -311,11 +399,34 @@ final class PositionReporter {
     /// from the shape of the position (pages: comic, CFI: book, seconds: audiobook). A
     /// session that ends after a pause goes into the log; a running one every two minutes.
     private func tally(_ spot: ReadingState.Position, for identifier: TitleID, completed: Bool) {
+        guard let log = recording(identifier, spot) else { return }
+        let now = Date()
+        if let done = counter?.report(spot, now: now, completed: completed) {
+            log.save(done)
+        }
+        if let ongoing = counter?.ongoing,
+            now.timeIntervalSince(recentlySaved) >= PositionReporter.saveInterval
+        {
+            log.save(ongoing)
+            recentlySaved = now
+        }
+    }
+
+    /// Where the reader opens: the time on the first page counts from here.
+    func begin(_ spot: ReadingState.Position, for identifier: TitleID) {
+        guard recording(identifier, spot) != nil else { return }
+        counter?.begin(spot, now: Date())
+    }
+
+    /// The log if the profile's switch is on, with the counter for this title ready. The kind
+    /// comes from the library (shelf, then catalog), otherwise from the shape of the position
+    /// (pages: comic, CFI: book, seconds: audiobook).
+    private func recording(_ identifier: TitleID, _ spot: ReadingState.Position) -> ReadingTimeLog? {
         guard let log, settings.object(forKey: PositionReporter.recordKey) as? Bool ?? true
-        else { return }
+        else { return nil }
         if counter?.identifier != identifier {
             if let closing = counter?.finish() { log.save(closing) }
-            let title = inventory?.shelf.title(identifier)
+            let title = inventory?.title(identifier)
             let kind =
                 title?.kind
                 ?? {
@@ -327,17 +438,9 @@ final class PositionReporter {
                 }()
             counter = ReadingTimeCounter(
                 identifier: identifier, kind: kind, name: title.map(PositionReporter.name))
+            counter?.strip = strip
         }
-        let now = Date()
-        if let done = counter?.report(spot, now: now, completed: completed) {
-            log.save(done)
-        }
-        if let ongoing = counter?.ongoing,
-            now.timeIntervalSince(recentlySaved) >= PositionReporter.saveInterval
-        {
-            log.save(ongoing)
-            recentlySaved = now
-        }
+        return log
     }
 
     /// What the title should be called in the statistics when the shelf no longer knows it:

@@ -62,6 +62,20 @@ public struct BookmarkList: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    // The same two actions by long press: a swipe is not obvious to everyone.
+                    .contextMenu {
+                        Button {
+                            text = line.note ?? ""
+                            editing = line
+                        } label: {
+                            Label(app: "bookmarks.note", systemImage: "square.and.pencil")
+                        }
+                        Button(role: .destructive) {
+                            remove(line.id)
+                        } label: {
+                            Label(app: "bookmarks.remove", systemImage: "trash")
+                        }
+                    }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
                             remove(line.id)

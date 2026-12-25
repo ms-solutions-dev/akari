@@ -23,6 +23,8 @@ public struct CatalogQuery: Sendable, Hashable {
     public var onlyIdentifiers: [Set<String>] = []
     /// The limit of a child profile.
     public var maxAge: Int?
+    /// With ``maxAge``: titles without a rating are left out too.
+    public var hidesUnrated = false
     /// Only titles without genre — the genre page "without genre".
     public var withoutGenre = false
     /// Titles that are in themselves or whose series is in — saved, a shelf, series
@@ -122,7 +124,10 @@ public struct CatalogQuery: Sendable, Hashable {
             share.append(oder.isEmpty ? "0 = 1" : "(" + oder.joined(separator: " OR ") + ")")
         }
         if let maxAge {
-            share.append("(t.altersfreigabe IS NULL OR t.altersfreigabe <= ?)")
+            share.append(
+                hidesUnrated
+                    ? "(t.altersfreigabe IS NOT NULL AND t.altersfreigabe <= ?)"
+                    : "(t.altersfreigabe IS NULL OR t.altersfreigabe <= ?)")
             values.append(.integer(maxAge))
         }
         return (share.joined(separator: " AND "), values)

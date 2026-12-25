@@ -13,9 +13,9 @@ struct ReadingTimeTests {
     func comic() {
         var z = ReadingTimeCounter(identifier: identifier, kind: .manga)
         var t = start
-        // Page turning: ten pages at two seconds each is not reading.
+        // Page turning: ten pages at one second each is not reading.
         for n in 1...10 {
-            if n > 1 { t += 2 }
+            if n > 1 { t += 1 }
             z.report(.page(n, from: 200), now: t)
         }
         #expect(z.ongoing == nil)
@@ -38,6 +38,70 @@ struct ReadingTimeTests {
         let remainder = z.finish()
         #expect(remainder?.readingTime == 60 && remainder?.completed == true)
         #expect(z.finish() == nil)
+    }
+
+    @Test("Webtoon strip: slices every 2.5 s are reading; a jump and fast scrolling are not")
+    func strip() throws {
+        var z = ReadingTimeCounter(identifier: identifier, kind: .manga)
+        z.strip = true
+        var t = start
+        for n in 1...300 {
+            if n > 1 { t += 2.5 }
+            z.report(.page(n, from: 1440), now: t)
+        }
+        let s = try #require(z.ongoing)
+        #expect(s.readingTime == 747.5)
+        #expect(s.pages == 299)
+        // The scrubber: page 300 to 900 in one report adds neither time nor pages.
+        t += 3
+        z.report(.page(900, from: 1440), now: t)
+        // Flicking past: 40 slices at 0.1 s each.
+        for n in 901...940 {
+            t += 0.1
+            z.report(.page(n, from: 1440), now: t)
+        }
+        #expect(z.ongoing?.readingTime == 747.5)
+        #expect(z.ongoing?.pages == 299)
+        // The same rhythm in paged mode counts too now (2 s and up is reading).
+        var paged = ReadingTimeCounter(identifier: identifier, kind: .manga)
+        t = start
+        for n in 1...30 {
+            if n > 1 { t += 2.5 }
+            paged.report(.page(n, from: 200), now: t)
+        }
+        #expect(paged.ongoing?.readingTime == 72.5)
+    }
+
+    @Test("The opening page and the last page count as well")
+    func firstAndLastPage() {
+        var z = ReadingTimeCounter(identifier: identifier, kind: .manga)
+        z.begin(.page(1, from: 50), now: start)
+        z.report(.page(2, from: 50), now: start + 40)
+        let s = z.finish(now: start + 70)
+        #expect(s?.readingTime == 70)
+        #expect(s?.startTime == start)
+        // A long pause before closing is not reading.
+        var paused = ReadingTimeCounter(identifier: identifier, kind: .manga)
+        paused.begin(.page(1, from: 50), now: start)
+        paused.report(.page(2, from: 50), now: start + 40)
+        #expect(paused.finish(now: start + 40 + 3600)?.readingTime == 40)
+    }
+
+    @Test("A session over midnight belongs to both days")
+    func overMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let evening = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 23, minute: 30)))
+        let session = ReadingSession(
+            identifier: identifier, kind: .manga, startTime: evening, end: evening + 3600, readingTime: 3000)
+        let parts = session.days(calendar: calendar)
+        #expect(parts.count == 2)
+        #expect(abs(parts[0].share - 0.5) < 0.0001)
+        let now = evening + 2 * 3600
+        let week = ReadingStatistics([session], period: .week, now: now, calendar: calendar)
+        let byDay = week.days.suffix(2).map(\.readingTime)
+        #expect(byDay == [1500, 1500])
+        #expect(week.series == 2)
     }
 
     @Test("Under 30 seconds is no session; the book counts in fractions; the audiobook counts the gap")

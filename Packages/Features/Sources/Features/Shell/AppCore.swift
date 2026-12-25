@@ -134,6 +134,10 @@ public final class AppCore {
 
     /// Another profile (or a renamed one; the zone gets the new name): player off, context
     /// new. The shell sets the profile's language.
+    /// A profile just created whose servers are to be set up: the account sheet switches to it
+    /// once it has closed (``AccountsView``), and the shell shows the welcome flow there.
+    var pendingSetUp: (profile: Profile, pin: String?)?
+
     func switchTo(to new: Profile) {
         guard
             new.id != context.profile.id || new.name != context.profile.name

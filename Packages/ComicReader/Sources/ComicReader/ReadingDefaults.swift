@@ -36,6 +36,16 @@ public struct ReadingDefaults: @unchecked Sendable {
         persistence.set(direction.rawValue, forKey: ReadingDefaults.defaultDirectionKey)
     }
 
+    /// Whether pages look like a webtoon: most of them at least twice as high as wide. A manhwa
+    /// from a server that sets no direction (OPDS, WebDAV, the device, an untended Komga) used
+    /// to open paged right-to-left, and every series had to be switched to vertical by hand.
+    public static func looksLikeWebtoon(_ pages: [PageSize]) -> Bool {
+        let usable = pages.filter { $0.width > 0 && $0.height > 0 }
+        guard usable.count >= 3 else { return false }
+        let tall = usable.filter { Double($0.height) / Double($0.width) >= 2 }.count
+        return Double(tall) / Double(usable.count) >= 0.6
+    }
+
     /// What the user chose for this series - `nil` if nothing.
     public func direction(series: String) -> ReadingDirection? {
         persistence.string(forKey: "leser.richtung." + series).flatMap(ReadingDirection.init)

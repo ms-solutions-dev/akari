@@ -3778,19 +3778,19 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Noch keine Lesezeichen. Tipp oben auf das Lesezeichen, um eine Stelle zu merken."
+            "value": "Noch keine Lesezeichen. Tipp auf das Lesezeichen-Symbol, um eine Stelle zu merken."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No bookmarks yet. Tap the bookmark at the top to keep a place."
+            "value": "No bookmarks yet. Tap the bookmark symbol to keep a place."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Henüz yer imi yok. Bir yeri saklamak için üstteki yer imine dokun."
+            "value": "Henüz yer imi yok. Bir yeri saklamak için yer imi simgesine dokun."
           }
         }
       }
@@ -6076,6 +6076,75 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rafa koy…"
+          }
+        }
+      }
+    },
+    "comic.unpack.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Comic ist nicht angekommen. Prüf die Verbindung und versuch es noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The comic did not arrive. Check the connection and try again."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çizgi roman gelmedi. Bağlantıyı kontrol edip tekrar dene."
+          }
+        }
+      }
+    },
+    "comic.unpack.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comic wird vorbereitet …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the comic …"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çizgi roman hazırlanıyor …"
+          }
+        }
+      }
+    },
+    "comic.unpack.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei ist ein CBR-Archiv (RAR). Akari kann bisher nur CBZ öffnen – auf dem Server als CBZ ablegen, dann klappt es."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file is a CBR archive (RAR). Akari can only open CBZ so far – store it as CBZ on the server and it will work."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu dosya bir CBR arşivi (RAR). Akari şimdilik yalnızca CBZ açabiliyor – sunucuda CBZ olarak kaydedersen çalışır."
           }
         }
       }
@@ -9637,19 +9706,19 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manga, Bücher und Hörbücher erscheinen hier, sobald ein Konto eingerichtet ist."
+            "value": "Manga, Bücher und Hörbücher erscheinen hier, sobald ein Erwachsener für dieses Profil einen Server angemeldet hat – oben über den Profilkreis."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manga, books and audiobooks appear here once an account is set up."
+            "value": "Manga, books and audiobooks appear here once an adult has signed in to a server for this profile – via the profile circle at the top."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bir hesap kurulduğunda manga, kitap ve sesli kitaplar burada görünür."
+            "value": "Bir yetişkin bu profil için bir sunucuya giriş yaptığında manga, kitap ve sesli kitaplar burada görünür – yukarıdaki profil dairesinden."
           }
         }
       }
@@ -9880,6 +9949,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aç"
+          }
+        }
+      }
+    },
+    "menu.readUpTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bis hier als gelesen markieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark read up to here"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buraya kadar okundu işaretle"
           }
         }
       }
@@ -10297,6 +10389,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not defteri"
+          }
+        }
+      }
+    },
+    "notebook.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel in diesem Profil gerade nicht verfügbar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title not available in this profile right now"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başlık bu profilde şu an kullanılamıyor"
           }
         }
       }
@@ -11224,6 +11339,29 @@
         }
       }
     },
+    "player.night.change": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timer ändern"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change timer"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamanlayıcıyı değiştir"
+          }
+        }
+      }
+    },
     "player.night.chapter": {
       "extractionState": "manual",
       "localizations": {
@@ -12006,6 +12144,52 @@
         }
       }
     },
+    "profile.hidesUnrated": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel ohne Altersfreigabe ausblenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide titles without an age rating"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yaş sınırı olmayan başlıkları gizle"
+          }
+        }
+      }
+    },
+    "profile.hidesUnrated.text": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OPDS, WebDAV und Dateien auf dem Gerät kennen keine Altersfreigabe. Mit diesem Schalter sieht das Kind dort nur, was eine Freigabe hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OPDS, WebDAV and files on the device carry no age rating. With this switch the child only sees rated titles there."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OPDS, WebDAV ve cihazdaki dosyalarda yaş sınırı yoktur. Bu anahtarla çocuk orada yalnızca sınırı olan başlıkları görür."
+          }
+        }
+      }
+    },
     "profile.kind": {
       "extractionState": "manual",
       "localizations": {
@@ -12508,6 +12692,98 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu profilin bu cihazdaki hesapları, kaydedilenleri ve okuma durumları silinir. İndirilenler kalır."
+          }
+        }
+      }
+    },
+    "profile.setUp.later": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Später"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonra"
+          }
+        }
+      }
+    },
+    "profile.setUp.now": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt wechseln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch now"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şimdi geç"
+          }
+        }
+      }
+    },
+    "profile.setUp.text": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein neues Profil startet ohne Server. Akari wechselt jetzt in das Profil, dort meldest du das eigene Konto an."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new profile starts without servers. Akari switches to the profile now, and you sign in with its own account there."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeni bir profil sunucusuz başlar. Akari şimdi profile geçer, orada kendi hesabıyla giriş yaparsın."
+          }
+        }
+      }
+    },
+    "profile.setUp.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server für %@ einrichten?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up servers for %@?"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ için sunucu kurulsun mu?"
           }
         }
       }
@@ -14310,6 +14586,52 @@
         }
       }
     },
+    "series.allUnread": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reihe als ungelesen markieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark series as unread"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seriyi okunmadı işaretle"
+          }
+        }
+      }
+    },
+    "series.allUnread.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Bände dieser Reihe als ungelesen markieren? Der Lesestand geht auf allen Geräten verloren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark every volume of this series as unread? The reading progress is lost on all devices."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu serinin tüm ciltleri okunmadı olarak işaretlensin mi? Okuma ilerlemesi tüm cihazlarda kaybolur."
+          }
+        }
+      }
+    },
     "series.continueListeningAt": {
       "extractionState": "manual",
       "localizations": {
@@ -15414,6 +15736,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hoş geldin"
+          }
+        }
+      }
+    },
+    "settings.comicDirection": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leserichtung für Comics"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comic reading direction"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çizgi roman okuma yönü"
+          }
+        }
+      }
+    },
+    "settings.comicDirection.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gilt, wenn weder du noch der Server für eine Reihe etwas festgelegt habt. Webtoons erkennt Akari an den hohen Seiten und liest sie senkrecht."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies when neither you nor the server set one for a series. Akari recognises webtoons by their tall pages and reads them vertically."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne sen ne de sunucu bir seri için belirlemediyse geçerlidir. Akari webtoon'ları uzun sayfalarından tanır ve dikey okur."
           }
         }
       }
@@ -18189,6 +18557,75 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sil"
+          }
+        }
+      }
+    },
+    "storage.deleteAll": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Downloads löschen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all downloads"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm indirmeleri sil"
+          }
+        }
+      }
+    },
+    "storage.deleteAll.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Downloads von diesem Gerät löschen? Die Lesestände bleiben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all downloads from this device? Reading progress stays."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm indirmeler bu cihazdan silinsin mi? Okuma ilerlemesi kalır."
+          }
+        }
+      }
+    },
+    "storage.deleteRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gelesene löschen (%lld · %@)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete read (%lld · %@)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okunanları sil (%lld · %@)"
           }
         }
       }

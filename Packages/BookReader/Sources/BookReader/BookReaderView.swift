@@ -552,20 +552,20 @@ public struct BookReaderView: View {
 
     private var menu: some View {
         Menu {
-            Button {
-                sheet = .search
-            } label: {
-                Label(app: "book.search", systemImage: "magnifyingglass")
+            // Search and "In the book" read the EPUB's text; a PDF has none to offer - so they
+            // are left out there instead of greyed without a word.
+            if !controller.isPdf {
+                Button {
+                    sheet = .search
+                } label: {
+                    Label(app: "book.search", systemImage: "magnifyingglass")
+                }
+                Button {
+                    sheet = .inBook
+                } label: {
+                    Label(app: "book.inBook", systemImage: "person.text.rectangle")
+                }
             }
-            .onAppear { menuOpen = true }
-            .onDisappear { menuOpen = false }
-            .disabled(controller.isPdf)
-            Button {
-                sheet = .inBook
-            } label: {
-                Label(app: "book.inBook", systemImage: "person.text.rectangle")
-            }
-            .disabled(controller.isPdf)
             if book.bookmarks != nil {
                 Button {
                     sheet = .bookmarks
@@ -578,6 +578,9 @@ public struct BookReaderView: View {
             } label: {
                 Label(app: "book.toStart", systemImage: "backward.end")
             }
+            // Always in the menu: tells the HUD clock the menu is open.
+            .onAppear { menuOpen = true }
+            .onDisappear { menuOpen = false }
             if let toSeries = book.toSeries {
                 Button {
                     dismiss()

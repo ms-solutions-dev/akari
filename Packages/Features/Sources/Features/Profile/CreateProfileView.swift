@@ -33,17 +33,23 @@ struct CreateProfileView: View {
     @Environment(ProfileRegistry.self) private var profiles
     @Environment(AppCore.self) private var core
     @Environment(\.dismiss) private var back
+    @Environment(\.closeAccounts) private var closeAccounts
+    @State private var created: Profile?
     @State private var scanner = false
     @State private var name = ""
     @State private var color: ColorTheme = .preset
     @State private var kind = false
     @State private var maxAge = Profile.ageLevels[1]
+    @State private var hidesUnrated = true
     @State private var withPin = false
     @State private var pin = ""
     @State private var pinRepeated = ""
     @State private var changePin = false
     @State private var failure: ProfileError?
     @State private var pinHint: [Profile] = []
+    /// The profile just created: "Set up its servers now?" (it starts without any - every
+    /// family member signs in with an own account).
+    @State private var setUpOffer: Profile?
     @State private var removeQuestion = false
     @State private var loaded = false
     @State private var cloudFailure: String?
@@ -103,9 +109,15 @@ struct CreateProfileView: View {
                         Text(app: "profile.age")
                     }
                     .pickerStyle(.segmented)
+                    Toggle(isOn: $hidesUnrated) {
+                        Text(app: "profile.hidesUnrated")
+                    }
                 }
             } footer: {
                 Text(app: kind ? "profile.kind.text" : "profile.kind.hint")
+                if kind {
+                    Text(app: "profile.hidesUnrated.text")
+                }
             }
 
             Section {
@@ -175,7 +187,7 @@ struct CreateProfileView: View {
         ) {
             Button {
                 pinHint = []
-                back()
+                if created != nil { setUpOffer = created } else { back() }
             } label: {
                 Text(app: "action.ok")
             }
@@ -183,6 +195,28 @@ struct CreateProfileView: View {
             Text(
                 verbatim: Phrase.from(
                     "profile.pinHint.text", pinHint.map(\.name).joined(separator: ", ")))
+        }
+        .alert(
+            Text(verbatim: Phrase.from("profile.setUp.title", setUpOffer?.name ?? "")),
+            isPresented: Binding(get: { setUpOffer != nil }, set: { if !$0 { setUpOffer = nil } })
+        ) {
+            Button {
+                if let setUpOffer {
+                    // The account sheet closes first; it switches once it is gone and the
+                    // shell opens the welcome flow in the new profile.
+                    core.pendingSetUp = (setUpOffer, withPin ? pin : nil)
+                    closeAccounts()
+                }
+            } label: {
+                Text(app: "profile.setUp.now")
+            }
+            Button(role: .cancel) {
+                back()
+            } label: {
+                Text(app: "profile.setUp.later")
+            }
+        } message: {
+            Text(app: "profile.setUp.text")
         }
         .alert(
             Text(app: "profile.error"),
@@ -237,6 +271,7 @@ struct CreateProfileView: View {
         color = existing.theme
         kind = existing.kind
         maxAge = existing.maxAge ?? Profile.ageLevels[1]
+        hidesUnrated = existing.hidesUnrated
         withPin = existing.protected
     }
 
@@ -248,6 +283,7 @@ struct CreateProfileView: View {
                 changed.name = name
                 changed.color = color.rawValue
                 changed.maxAge = age
+                changed.hidesUnrated = kind && hidesUnrated
                 profiles.change(changed)
                 // Name and color into the zone, for the other device's zone choice and
                 // the profile a participant creates.
@@ -258,8 +294,13 @@ struct CreateProfileView: View {
                     try profiles.setPin(nil, for: changed)
                 }
             } else {
-                try profiles.create(
+                var fresh = try profiles.create(
                     to: name, color: color.rawValue, maxAge: age, pin: withPin ? pin : nil)
+                if kind, hidesUnrated {
+                    fresh.hidesUnrated = true
+                    profiles.change(fresh)
+                }
+                created = fresh
             }
             Haptics.success()
             // A new child profile: adults without a PIN get the hint
@@ -267,6 +308,8 @@ struct CreateProfileView: View {
             let withoutPin = profiles.adultsWithoutPin
             if age != nil, !withoutPin.isEmpty, existing?.kind != true {
                 pinHint = withoutPin
+            } else if let created {
+                setUpOffer = created
             } else {
                 back()
             }

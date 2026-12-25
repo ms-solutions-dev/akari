@@ -667,6 +667,21 @@ public final class ProfileZone {
         }
     }
 
+    /// When the app leaves the screen: whatever is still queued goes up under borrowed
+    /// background time. Before, a reading session saved on locking the device waited in the
+    /// queue until the next launch, and the other device did not see it (the pass of
+    /// ``kick()`` was frozen by iOS). The short wait lets the readers' own background flush
+    /// write first.
+    public func flushOnLeaving() {
+        guard unprompted, service != nil, zone != nil, removed == nil else { return }
+        let time = BackgroundTime("Cloud push")
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            if let self, !self.queue.isEmpty { await self.equalSince() }
+            time.end()
+        }
+    }
+
     // MARK: - Disk
 
     private func restoreFromDisk() {

@@ -26,23 +26,29 @@ final class ReadCall {
     /// notebook. Taken once by the reader's sheet (``take(_:)``).
     private(set) var at: (title: TitleID, position: ReadingState.Position)?
 
+    /// Opens the reader or player. While the account sheet lies above the shell, the title
+    /// is queued and the sheet closes first: a full-screen reader cannot come up over another
+    /// sheet, and a player would start audibly behind it. One switch for every button in the
+    /// sheet (notebook, statistics, tiles, series, context menus) instead of one per caller.
     func open(_ title: Title, at position: ReadingState.Position? = nil) {
         Haptics.selection()
+        if sheetAbove {
+            queued = (title, position)
+            return
+        }
         at = position.map { (title.identifier, $0) }
         self.title = title
     }
 
-    /// A title to open once the sheet above the shell (the account sheet) has closed: a
-    /// full-screen reader cannot come up while another sheet is presented.
-    var queued: (title: Title, at: ReadingState.Position?)?
+    /// The account sheet is open (set by the sheet itself).
+    var sheetAbove = false
 
-    /// From inside a sheet: close it first, then open.
-    func openAfterClosing(_ title: Title, at position: ReadingState.Position? = nil) {
-        queued = (title, position)
-    }
+    /// A title to open once the sheet above the shell has closed.
+    private(set) var queued: (title: Title, at: ReadingState.Position?)?
 
-    /// Called by the sheet once it is gone.
-    func openQueued() {
+    /// Called by the sheet once it is gone: what was queued opens now.
+    func sheetClosed() {
+        sheetAbove = false
         guard let queued else { return }
         self.queued = nil
         open(queued.title, at: queued.at)

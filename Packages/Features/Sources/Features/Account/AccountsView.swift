@@ -34,6 +34,7 @@ struct AccountsView: View {
     @Environment(\.profileSettings) private var settings
     @Environment(\.dismiss) private var close
     @Environment(ReadCall.self) private var reader
+    @Environment(ProfileRegistry.self) private var profiles
     @AppStorage(Appearance.storeKey, store: .standard) private var appearance = Appearance.system
         .rawValue
     @AppStorage(Summary.automaticKey) private var translateAutomatically = true
@@ -202,6 +203,8 @@ struct AccountsView: View {
                     Text(app: "storage.short")
                 }
 
+                ComicDirectionSection()
+
                 // Report new podcast episodes; child profiles report nothing.
                 if !profile.kind {
                     Section {
@@ -309,9 +312,8 @@ struct AccountsView: View {
             }
             .statisticsTargets()
             .targets()
-            // A title opened from the notebook or the statistics: close first, then open.
+            // A title opened from inside the sheet: close first, then open (``ReadCall/open``).
             .onChange(of: reader.queued != nil) { _, now in if now { close() } }
-            .onDisappear { reader.openQueued() }
             .onAppear {
                 language = LanguageChoice.chosen(settings)
                 guard path.isEmpty else { return }
@@ -380,6 +382,17 @@ struct AccountsView: View {
                     .value
             }
         }
+        // On the stack itself, not on its root list: the root disappears on every push.
+        .onAppear { reader.sheetAbove = true }
+        .onDisappear {
+            reader.sheetClosed()
+            if let setUp = core.pendingSetUp {
+                core.pendingSetUp = nil
+                UserDefaults.standard.set(setUp.profile.id, forKey: ShellView.setUpProfileKey)
+                try? profiles.switchTo(to: setUp.profile, pin: setUp.pin)
+            }
+        }
+        .environment(\.closeAccounts, { close() })
     }
 
     /// After the code, go straight to the first sign-in sheet; otherwise the list looks

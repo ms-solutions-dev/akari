@@ -185,6 +185,7 @@ public final class ProfileRegistry {
         all[i].name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
         all[i].color = profile.color
         all[i].maxAge = profile.maxAge
+        all[i].hidesUnrated = profile.hidesUnrated
         if active.id == profile.id { active = all[i] }
         writeList()
     }

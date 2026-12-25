@@ -36,6 +36,18 @@ struct RegalKinderTests {
         #expect(!ab12.search("Pepper&Carrot").clusters.isEmpty)
     }
 
+    @Test("Strict: without a rating is hidden too, a rated series lets its unrated volumes through")
+    func strict() async throws {
+        let all = Shelf(extracts: try await extracts(), bookSeriesList: [], now: MockShelf.state)
+        let strict = Shelf(
+            extracts: try await extracts(), bookSeriesList: [], maxAge: 12, hidesUnrated: true,
+            now: MockShelf.state)
+        #expect(strict.hidesUnrated)
+        #expect(strict.counter(.book) == Shelf.Counter(seriesList: 0, title: 0))
+        #expect(strict.counter(.audiobook) == Shelf.Counter(seriesList: 0, title: 0))
+        #expect(strict.counter(.manga) == all.counter(.manga))
+    }
+
     @Test("A volume above the limit drops alone; a volume without rating in a blocked series drops with it")
     func singles() {
         let source = SourceID(provider: .komga, server: "comics.example")

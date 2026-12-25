@@ -85,7 +85,7 @@ public final class LibraryService {
                 extracts: LibraryService.withStock(shelf.extracts, stockTitle),
                 capabilities: shelf.capabilities,
                 keep: shelf.keep, saved: shelf.saved, bookSeriesList: shelf.bookSeriesList,
-                maxAge: maxAge,
+                maxAge: maxAge, hidesUnrated: hidesUnrated,
                 now: shelf.now)
         }
     }
@@ -103,6 +103,8 @@ public final class LibraryService {
     public static let bookSeriesKey = "library.reihen"
     /// The limit of the child profile — the shelf filters with it at the entrance.
     public let maxAge: Int?
+    /// Child profile: titles without a rating hidden as well (``Profile/hidesUnrated``).
+    public let hidesUnrated: Bool
 
     /// What the server does not have yet, and the device trace.
     public let queue: Queue
@@ -133,7 +135,7 @@ public final class LibraryService {
     public init(
         persistence: LibraryStore = LibraryStore(), savedList: SavedList = SavedList(),
         settings: UserDefaults = .standard, queue: Queue = Queue(),
-        maxAge: Int? = nil, catalog: CatalogIndex? = nil,
+        maxAge: Int? = nil, hidesUnrated: Bool = false, catalog: CatalogIndex? = nil,
         sources: @escaping @MainActor () -> [any Source]
     ) {
         self.persistence = persistence
@@ -144,6 +146,7 @@ public final class LibraryService {
         self.settings = settings
         self.queue = queue
         self.maxAge = maxAge
+        self.hidesUnrated = hidesUnrated
         self.pending = queue.all.count
         self.sources = sources
         if let saved = settings.stringArray(forKey: LibraryService.bookSeriesKey) {
@@ -206,6 +209,7 @@ public final class LibraryService {
         let saved = savedList.entries
         let bookSeriesList = bookSeriesList
         let maxAge = maxAge
+        let hidesUnrated = hidesUnrated
         let stockTitle = stockTitle
         // First the cores of the large sources (milliseconds), so that Home stands at once with the readings
         // — instead of a second of "nothing started yet" while 30 MB decode.
@@ -223,7 +227,7 @@ public final class LibraryService {
             let shelf = Shelf(
                 extracts: LibraryService.withStock(LibraryService.ordered(extracts), stockTitle),
                 capabilities: capabilities,
-                keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge)
+                keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge, hidesUnrated: hidesUnrated)
             shelf.precompute()
             return shelf
         }.value
@@ -240,7 +244,7 @@ public final class LibraryService {
             let shelf = Shelf(
                 extracts: LibraryService.withStock(LibraryService.ordered(extracts), stockTitle),
                 capabilities: capabilities,
-                keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge)
+                keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge, hidesUnrated: hidesUnrated)
             shelf.precompute()
             return shelf
         }.value
@@ -274,12 +278,13 @@ public final class LibraryService {
         let saved = savedList.entries
         let bookSeriesList = bookSeriesList
         let maxAge = maxAge
+        let hidesUnrated = hidesUnrated
         let stockTitle = stockTitle
         var built = await Task.detached(priority: .userInitiated) {
             let shelf = Shelf(
                 extracts: LibraryService.withStock(LibraryService.ordered(extracts), stockTitle),
                 capabilities: capabilities,
-                keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge)
+                keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge, hidesUnrated: hidesUnrated)
             shelf.precompute()
             return shelf
         }.value
@@ -410,7 +415,9 @@ public final class LibraryService {
                 source: source, seriesList: seriesList, title: Array(list.values), readingStates: [:],
                 state: shelf.now)
         }
-        return Shelf(extracts: extracts, bookSeriesList: bookSeriesList, maxAge: maxAge, now: shelf.now)
+        return Shelf(
+            extracts: extracts, bookSeriesList: bookSeriesList, maxAge: maxAge, hidesUnrated: shelf.hidesUnrated,
+            now: shelf.now)
             .search(text, kind: kind)
     }
 
@@ -467,6 +474,7 @@ public final class LibraryService {
     ) -> CatalogQuery {
         var a = CatalogQuery(kind: kind, sorting: sorting)
         a.maxAge = maxAge
+        a.hidesUnrated = hidesUnrated
         switch genre {
         case .name(let n)?: a.genres = [n]
         case .without?: a.withoutGenre = true
@@ -1150,6 +1158,34 @@ public final class LibraryService {
         }
     }
 
+    /// "Read up to here" on a volume: it and every volume before it in the series - for
+    /// whoever read eighty chapters elsewhere and would otherwise mark them one by one.
+    public func readUpTo(_ identifier: TitleID) async throws {
+        guard let series = shelf.title(identifier)?.series?.identifier ?? title(identifier)?.series?.identifier
+        else {
+            try await set(.read, for: identifier)
+            return
+        }
+        let volumes = shelf.volumes(series)
+        guard let end = volumes.firstIndex(where: { $0.identifier == identifier }) else { return }
+        for volume in volumes[...end] where shelf.readingState(volume.identifier)?.completed != true {
+            try await set(.read, for: volume.identifier)
+        }
+    }
+
+    /// Whether any volume of the series has a reading state ("Mark series as unread").
+    public func hasProgress(_ series: SeriesID) -> Bool {
+        shelf.volumes(series).contains { shelf.readingState($0.identifier) != nil }
+    }
+
+    /// "Mark series as unread": every volume with a state back to unread - to read it again
+    /// from the start, or after marking too much.
+    public func allUnread(_ series: SeriesID) async throws {
+        for volume in shelf.volumes(series) where shelf.readingState(volume.identifier) != nil {
+            try await set(.unread, for: volume.identifier)
+        }
+    }
+
     private func change(
         _ identifier: TitleID, on state: ReadingState?, _ action: (any Source) async throws -> Void
     ) async throws {
@@ -1405,10 +1441,11 @@ extension LibraryService {
         let lookupKey = "autoren-" + (kind?.rawValue ?? "alle") + "#\(state)"
         guard genreRuns.insert(lookupKey).inserted else { return }
         let maxAge = maxAge
+        let hidesUnrated = hidesUnrated
         let serverAuthors = shelf.extracts.flatMap(\.authors)
         Task {
             let list = await Task.detached(priority: .userInitiated) { () -> [Shelf.Author] in
-                let raw = (try? catalog.authorOverview(kind: kind, maxAge: maxAge)) ?? []
+                let raw = (try? catalog.authorOverview(kind: kind, maxAge: maxAge, hidesUnrated: hidesUnrated)) ?? []
                 // Look up the server entry per name once, not the whole list per author
                 // (25,000 entries with Grimmory) — with image preferred.
                 var references: [String: AuthorReference] = [:]
@@ -1440,9 +1477,10 @@ extension LibraryService {
         let lookupKey = (kind?.rawValue ?? "alle") + "#\(state)"
         guard genreRuns.insert(lookupKey).inserted else { return }
         let maxAge = maxAge
+        let hidesUnrated = hidesUnrated
         Task {
             let list = await Task.detached(priority: .userInitiated) {
-                (try? catalog.genreOverview(kind: kind, maxAge: maxAge)) ?? []
+                (try? catalog.genreOverview(kind: kind, maxAge: maxAge, hidesUnrated: hidesUnrated)) ?? []
             }.value
             genreRuns.remove(lookupKey)
             catalogGenres[kind] = (state, list)

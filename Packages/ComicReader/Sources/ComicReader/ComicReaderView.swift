@@ -55,6 +55,8 @@ public struct ComicReaderView: View {
     /// only carries measures after its image analysis, and without them every page counts as
     /// portrait (a volume of 227 pages with none reported as landscape although the cover is one).
     @State private var measured: [Int: PageSize] = [:]
+    /// The webtoon guess ran for this volume (once: after that the user's menu choice rules).
+    @State private var guessed = false
     /// Counts every change to ``measures`` and ``measured`` - the cheap trigger for
     /// ``makePlan()``, instead of comparing two plans over all pages on every rebuild.
     @State private var measureRevision = 0
@@ -156,14 +158,14 @@ public struct ComicReaderView: View {
         self.networkRevision = networkRevision
         _page = State(initialValue: volume.startPage)
         _position = State(initialValue: volume.startPage)
-        var chosen = presets.direction(series: volume.series, server: volume.serverDirection)
+        var chosen = presets.direction(series: volume.presetKey, server: volume.serverDirection)
         #if DEBUG
             // `AKARI_RICHTUNG=vertikal`: the webtoon strip for a screenshot. Debug builds only.
             if ProcessInfo.processInfo.environment["AKARI_RICHTUNG"] == "vertikal" { chosen = .vertical }
         #endif
         _direction = State(initialValue: chosen)
-        _doubleSpread = State(initialValue: presets.doubleSpread(series: volume.series))
-        _column = State(initialValue: presets.width(series: volume.series))
+        _doubleSpread = State(initialValue: presets.doubleSpread(series: volume.presetKey))
+        _column = State(initialValue: presets.width(series: volume.presetKey))
     }
 
     private var vertical: Bool { direction == .vertical }
@@ -307,14 +309,51 @@ public struct ComicReaderView: View {
             }
         }
         .task(id: hudClock) {
-            guard hud, !menuOpen else { return }
+            guard hud, !menuOpen, !presenting else { return }
             try? await Task.sleep(for: ComicReaderView.hudDuration)
             // Not under a resting finger: in fine mode the scrubber stands still for seconds.
-            guard !Task.isCancelled, !menuOpen, dragging == nil else { return }
+            guard !Task.isCancelled, !menuOpen, !presenting, dragging == nil else { return }
             withAnimation(Motion.soft(calm)) { hud = false }
         }
         .onChange(of: menuOpen) { _, unresolved in if !unresolved { hudClock += 1 } }
+        .onChange(of: presenting) { _, now in if !now { hudClock += 1 } }
+        // The dialogs hang on the root, not on the footer: the footer leaves with the HUD and
+        // took an open "go to page" or note along, mid-typing.
+        .noteAlert(isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), text: $noteText) {
+            if let noting { volume.bookmarks?.setNote(noting, noteText) }
+        }
+        .sheet(isPresented: $bookmarksOpen) {
+            if let bridge = volume.bookmarks {
+                BookmarkList(
+                    lines: bridge.list().map { BookmarkLine(id: $0.id, label: $0.label, note: $0.note) },
+                    go: { id in
+                        if case .page(let n, _)? = bridge.list().first(where: { $0.id == id })?.position { far(to: n) }
+                    },
+                    setNote: { id, text in bridge.setNote(id, text) },
+                    remove: { id in bridge.remove(id) })
+            }
+        }
+        .alert(Text(app: "reader.goToPage"), isPresented: $askPage) {
+            TextField(text: $typedPage) { Text(app: "reader.page") }
+            #if os(iOS)
+                .keyboardType(.numberPad)
+            #endif
+            Button {
+                if let n = Int(typedPage.trimmingCharacters(in: .whitespaces)) { far(to: n) }
+            } label: {
+                Text(app: "action.ok")
+            }
+            Button(role: .cancel) {
+            } label: {
+                Text(app: "action.cancel")
+            }
+        } message: {
+            Text(verbatim: Wording.phrase("reader.pageOf", page, volume.count))
+        }
         .onChange(of: dragging) { _, now in if now == nil { hudClock += 1 } }
+        .onChange(of: vertical, initial: true) { _, strip in volume.stripShown?(strip) }
+        .onChange(of: measureRevision) { guessWebtoon() }
+        .onAppear { volume.opened?(page) }
         .onChange(of: position) { _, new in
             guard let new else { return }
             if new == end {
@@ -511,7 +550,7 @@ public struct ComicReaderView: View {
                     .onEnded { _ in
                         column = factor
                         breadcrumb = 1
-                        if let series = volume.series { presets.set(width: column, series: series) }
+                        if let series = volume.presetKey { presets.set(width: column, series: series) }
                     }
             )
             .overlay(alignment: .top) {
@@ -677,7 +716,7 @@ public struct ComicReaderView: View {
             if vertical, column != 1 {
                 Button {
                     column = 1
-                    if let series = volume.series { presets.set(width: 1, series: series) }
+                    if let series = volume.presetKey { presets.set(width: 1, series: series) }
                     showHud()
                 } label: {
                     Label(app: "reader.resetWidth", systemImage: "arrow.left.and.right")
@@ -697,7 +736,7 @@ public struct ComicReaderView: View {
                 }
             }
             Button {
-                jump(to: 1)
+                far(to: 1)
             } label: {
                 Label(app: "reader.toStart", systemImage: "backward.end")
             }
@@ -727,9 +766,9 @@ public struct ComicReaderView: View {
 
     private var directionChoice: Binding<ReadingDirection?> {
         Binding {
-            volume.series.flatMap { presets.direction(series: $0) }
+            volume.presetKey.flatMap { presets.direction(series: $0) }
         } set: { new in
-            if let series = volume.series { presets.set(direction: new, series: series) }
+            if let series = volume.presetKey { presets.set(direction: new, series: series) }
             let was = vertical
             withAnimation(Motion.short(calm)) {
                 direction = new ?? presets.direction(series: nil, server: volume.serverDirection)
@@ -747,7 +786,7 @@ public struct ComicReaderView: View {
         Binding {
             doubleSpread
         } set: { new in
-            if let series = volume.series { presets.set(doubleSpread: new, series: series) }
+            if let series = volume.presetKey { presets.set(doubleSpread: new, series: series) }
             withAnimation(Motion.short(calm)) { doubleSpread = new }
             showHud()
         }
@@ -812,37 +851,6 @@ public struct ComicReaderView: View {
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
         .animation(Motion.soft(calm), value: returnTo)
-        .noteAlert(isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), text: $noteText) {
-            if let noting { volume.bookmarks?.setNote(noting, noteText) }
-        }
-        .sheet(isPresented: $bookmarksOpen) {
-            if let bridge = volume.bookmarks {
-                BookmarkList(
-                    lines: bridge.list().map { BookmarkLine(id: $0.id, label: $0.label, note: $0.note) },
-                    go: { id in
-                        if case .page(let n, _)? = bridge.list().first(where: { $0.id == id })?.position { far(to: n) }
-                    },
-                    setNote: { id, text in bridge.setNote(id, text) },
-                    remove: { id in bridge.remove(id) })
-            }
-        }
-        .alert(Text(app: "reader.goToPage"), isPresented: $askPage) {
-            TextField(text: $typedPage) { Text(app: "reader.page") }
-            #if os(iOS)
-                .keyboardType(.numberPad)
-            #endif
-            Button {
-                if let n = Int(typedPage.trimmingCharacters(in: .whitespaces)) { far(to: n) }
-            } label: {
-                Text(app: "action.ok")
-            }
-            Button(role: .cancel) {
-            } label: {
-                Text(app: "action.cancel")
-            }
-        } message: {
-            Text(verbatim: Wording.phrase("reader.pageOf", page, volume.count))
-        }
     }
 
     /// The scrubber, horizontal under the pages or vertical at the webtoon's edge.
@@ -857,6 +865,26 @@ public struct ComicReaderView: View {
             commit: { target in far(to: target) },
             thumbnail: { [lader] target in await lader?.image(target)?.image })
     }
+
+    /// Tall pages, nothing chosen and nothing from the server: the strip, remembered for the
+    /// series so the menu shows it and the next volume opens the same way.
+    private func guessWebtoon() {
+        guard !guessed, direction != .vertical, volume.serverDirection == nil else { return }
+        if let key = volume.presetKey, presets.direction(series: key) != nil {
+            guessed = true
+            return
+        }
+        let sizes = measures.isEmpty ? Array(measured.values) : measures
+        guard sizes.count >= 3 else { return }
+        guessed = true
+        guard ReadingDefaults.looksLikeWebtoon(sizes) else { return }
+        Diagnostics.step("Webtoon recognised by page shape", since: nil, area: "Reader")
+        direction = .vertical
+        if let key = volume.presetKey { presets.set(direction: .vertical, series: key) }
+    }
+
+    /// A dialog of the reader is open: the HUD stays.
+    private var presenting: Bool { askPage || bookmarksOpen || noting != nil }
 
     /// Sets a bookmark on the page shown, or takes it away; a new one offers "Note".
     private func toggleBookmark(_ bridge: BookmarkBridge) {
@@ -1154,9 +1182,9 @@ public struct ComicReaderView: View {
         jumpCount = 0
         measureRevision += 1
         volume = proceed
-        direction = presets.direction(series: proceed.series, server: proceed.serverDirection)
-        doubleSpread = presets.doubleSpread(series: proceed.series)
-        column = presets.width(series: proceed.series)
+        direction = presets.direction(series: proceed.presetKey, server: proceed.serverDirection)
+        doubleSpread = presets.doubleSpread(series: proceed.presetKey)
+        column = presets.width(series: proceed.presetKey)
         // Where that volume was left — read on the iPad, it does not start at page 1 again.
         // A volume already read to the end starts over.
         let start = proceed.startPage >= proceed.count ? 1 : proceed.startPage

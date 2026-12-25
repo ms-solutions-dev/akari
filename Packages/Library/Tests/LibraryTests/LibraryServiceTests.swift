@@ -380,6 +380,24 @@ struct LibraryServiceTests {
         #expect(sources[0].written.count == 2, "46 war schon gelesen")
         #expect(service.shelf.seriesState(bookSeries.identifier).completed)
     }
+
+    @Test("Read up to here marks the volume and those before it; the series back to unread")
+    func readUpToAndUnread() async throws {
+        let persistence = persistence()
+        defer { persistence.clearOut() }
+        let sources = MockShelf.base()
+        let service = LibraryService(persistence: persistence, queue: Queue(folder: nil)) { sources }
+        await service.refresh()
+        let series = try #require(service.shelf.allSeries.first { service.shelf.volumes($0.identifier).count >= 3 })
+        let volumes = service.shelf.volumes(series.identifier)
+        try await service.readUpTo(volumes[1].identifier)
+        #expect(service.readingState(volumes[0].identifier)?.completed == true)
+        #expect(service.readingState(volumes[1].identifier)?.completed == true)
+        #expect(service.readingState(volumes[2].identifier)?.completed != true)
+        #expect(service.hasProgress(series.identifier))
+        try await service.allUnread(series.identifier)
+        #expect(volumes.allSatisfy { service.readingState($0.identifier)?.completed != true })
+    }
 }
 
 /// Saving via the service: list first, Grimmory mirrored, Komga only in the app.

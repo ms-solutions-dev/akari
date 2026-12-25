@@ -69,6 +69,12 @@ import WidgetBridge
 /// shell but through the ``AppCore`` (``AppCore/switchContinueListening(identifier:link:)``).
 /// `akari://statistik` opens the account sheet directly on the reading statistics.
 public struct ShellView: View {
+    /// The welcome flow was closed without a server in this profile ("Later").
+    static let welcomeLaterKey = "willkommen.spaeter"
+    /// The profile created a moment ago whose servers are being set up - the welcome flow
+    /// comes there even for a child profile (a parent sets it up). Per device.
+    static let setUpProfileKey = "willkommen.einrichten"
+
 
     /// The chosen area, as state so that a probe or a deep link can set it
     /// and search opens programmatically.
@@ -341,8 +347,15 @@ public struct ShellView: View {
                 }
                 if !preview {
                     network.launch()
-                    // A child profile sets nothing up, so no welcome flow.
-                    if !accounts.configured && !profiles.active.kind { welcome = true }
+                    // A child profile sets nothing up, so no welcome flow. Once closed without a
+                    // server ("Later", or only device files) it stays away for this profile;
+                    // before, it came back on every start and every profile switch.
+                    let settingUp = UserDefaults.standard.integer(forKey: ShellView.setUpProfileKey) == profiles.active.id
+                    if !accounts.configured && (!profiles.active.kind || settingUp)
+                        && !context.settings.bool(forKey: ShellView.welcomeLaterKey)
+                    {
+                        welcome = true
+                    }
                 }
                 #if DEBUG
                     // The welcome flow for the screenshot: the mocks are
@@ -449,6 +462,7 @@ public struct ShellView: View {
                     Task { await snapshot.immediately() }
                     Task { await listenSnapshot.immediately() }
                     statisticsSnapshot.immediately()
+                    context.cloud?.flushOnLeaving()
                 }
                 // Back in the foreground: reconcile the zone; a silent push does
                 // not always arrive (throttled in the core).
@@ -527,6 +541,11 @@ public struct ShellView: View {
                 .environment(notices)
                 .environment(readingTime)
                 .environment(context.notebook)
+                // The cover does not inherit the chain: without these the readers read the
+                // reading-time switch (and their own settings) from `UserDefaults.standard`.
+                .environment(\.profile, context.profile)
+                .environment(\.profileSettings, context.settings)
+                .defaultAppStorage(context.settings)
                 .environment(\.imageTransport, imageTransport)
                 // The sheet itself is visible: its light (loading view, player) breathes.
                 // The theme sits inside each reader; outside it would paint its paper behind the drag.
@@ -584,6 +603,11 @@ public struct ShellView: View {
             // The cover is an outer modifier: what the chain above puts into the environment
             // does not arrive here; the core must come along, otherwise the camera sheet
             // of the welcome flow crashes on first access.
+            .onChange(of: welcome) { _, open in
+                guard !open else { return }
+                UserDefaults.standard.removeObject(forKey: ShellView.setUpProfileKey)
+                if !accounts.configured { context.settings.set(true, forKey: ShellView.welcomeLaterKey) }
+            }
             .fullSheet(isPresented: $welcome) {
                 WelcomeView()
                     .environment(core)
@@ -853,6 +877,9 @@ struct ImportKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// Closes the account sheet from a view pushed inside it.
+    @Entry var closeAccounts: () -> Void = {}
+
     var importFile: @MainActor ([URL]) -> Void {
         get { self[ImportKey.self] }
         set { self[ImportKey.self] = newValue }

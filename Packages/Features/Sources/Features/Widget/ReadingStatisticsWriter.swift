@@ -25,15 +25,18 @@ extension ReadingStatisticsSnapshot {
         var perDay: [Date: (book: TimeInterval, manga: TimeInterval, audiobook: TimeInterval, pages: Int)] =
             [:]
         for s in sessions where s.end <= now.addingTimeInterval(60) {
-            let day = calendar.startOfDay(for: s.end)
-            var value = perDay[day] ?? (0, 0, 0, 0)
-            switch s.kind {
-            case .book: value.book += s.readingTime
-            case .manga: value.manga += s.readingTime
-            case .audiobook, .podcast: value.audiobook += s.readingTime
+            for part in s.days(calendar: calendar) {
+                let day = part.day
+                let time = s.readingTime * part.share
+                var value = perDay[day] ?? (0, 0, 0, 0)
+                switch s.kind {
+                case .book: value.book += time
+                case .manga: value.manga += time
+                case .audiobook, .podcast: value.audiobook += time
+                }
+                value.pages += Int((Double(s.pages) * part.share).rounded())
+                perDay[day] = value
             }
-            value.pages += s.pages
-            perDay[day] = value
         }
         var days: [Day] = []
         for back in stride(from: ReadingStatisticsSnapshot.retainedDays - 1, through: 0, by: -1) {
