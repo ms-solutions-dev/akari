@@ -381,6 +381,42 @@ struct LibraryServiceTests {
         #expect(service.shelf.seriesState(bookSeries.identifier).completed)
     }
 
+    @Test("Child profile: the source gets the unfiltered extract as previously, and that is what is stored")
+    func childKeepsWholeCatalog() async throws {
+        let persistence = persistence()
+        defer { persistence.clearOut() }
+        let sources = MockShelf.base()
+        let service = LibraryService(
+            persistence: persistence, queue: Queue(folder: nil), maxAge: 6, hidesUnrated: true
+        ) { sources }
+        await service.refresh()
+        for source in sources {
+            let whole = try await source.library()
+            let full = try #require(service.full(source.identifier))
+            #expect(full.title.count == whole.title.count, "the filter must not shrink the stored catalog")
+            let shown = service.shelf.extracts.first { $0.source == source.identifier }?.title.count ?? 0
+            #expect(shown <= full.title.count)
+        }
+        // At least one source is really filtered, otherwise the test proves nothing.
+        #expect(sources.contains { s in
+            (service.shelf.extracts.first { $0.source == s.identifier }?.title.count ?? 0)
+                < (service.full(s.identifier)?.title.count ?? 0)
+        })
+    }
+
+    @Test("Progress: at most four reports a second per source, the last always")
+    func progressThrottle() {
+        let throttle = ProgressThrottle()
+        let source = SourceID(provider: .kavita, server: "kavita.example")
+        let start = Date()
+        var passed = 0
+        for n in 0..<10_000 {
+            if throttle.passes(source, done: n == 9_999, now: start + Double(n) * 0.0001) { passed += 1 }
+        }
+        #expect(passed <= 6)
+        #expect(throttle.passes(source, done: true, now: start + 1.0001))
+    }
+
     @Test("Read up to here marks the volume and those before it; the series back to unread")
     func readUpToAndUnread() async throws {
         let persistence = persistence()

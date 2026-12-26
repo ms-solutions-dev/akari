@@ -185,10 +185,17 @@ struct KavitaSourceTests {
         #expect(secondRun.volumeFetches == 0)
         #expect(Set(after.title.map(\.identifier)) == Set(previously.title.map(\.identifier)))
         #expect(after.seriesList.count == 4)
-        // A previous extract with a different state (not the most recently remembered extract) does not count.
+        // A third launch with the extract on disk unchanged (the library rewrites it only when
+        // its catalog changed, so its timestamp stays old): still nothing to fetch. Before, the
+        // timestamp guard refused it and all series came again.
+        let thirdRun = try extractRouter()
+        _ = try await source(thirdRun, savedStore: persistence).library(previously: previously) { _, _ in }
+        #expect(thirdRun.volumeFetches == 0)
+        // A previous extract with another catalog (not the remembered one - the app killed before
+        // writing it) does not count.
         let foreign = LibraryExtract(
-            source: previously.source, seriesList: previously.seriesList, title: previously.title,
-            state: Date.distantPast)
+            source: previously.source, seriesList: previously.seriesList, title: Array(previously.title.dropLast()),
+            state: previously.state)
         let again = try extractRouter()
         _ = try await source(again, savedStore: persistence).library(previously: foreign) { _, _ in }
         #expect(again.volumeFetches == 4)

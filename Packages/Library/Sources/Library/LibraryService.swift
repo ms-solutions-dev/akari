@@ -38,6 +38,31 @@ public final class LibraryService {
     @ObservationIgnored private let memo = ShelfMemo()
     /// Whether sources are currently being asked — for the spinner when pulling.
     public private(set) var refreshing = false
+
+    /// Child profile: the extracts as the servers delivered them, before the age filter of
+    /// the shelf. Before, the filtered copy served as `previously` (Kavita then fetched every
+    /// hidden series again on every sync) and went to disk (the profile lost the hidden part
+    /// of its catalog for good). Empty without an age limit.
+    @ObservationIgnored private var unfilteredStore: [SourceID: LibraryExtract] = [:]
+
+    private func remember(_ extracts: [LibraryExtract]) {
+        guard maxAge != nil else { return }
+        for e in extracts where !e.isSupplement { unfilteredStore[e.source] = e }
+    }
+
+    /// A source's whole extract: for a child profile the unfiltered one with what the shelf
+    /// changed since (reading states of visible titles, collections) laid over it.
+    func full(_ source: SourceID) -> LibraryExtract? {
+        let shown = shelf.extracts.first { $0.source == source && !$0.isSupplement }
+        guard maxAge != nil, let raw = unfilteredStore[source] else { return shown }
+        guard let shown else { return raw }
+        let visible = Set(shown.title.map(\.identifier))
+        var states = raw.readingStates.filter { !visible.contains($0.key) }
+        states.merge(shown.readingStates) { _, new in new }
+        return LibraryExtract(
+            source: raw.source, seriesList: raw.seriesList, title: raw.title, readingStates: states,
+            collections: shown.collections, authors: raw.authors, state: raw.state, isSupplement: raw.isSupplement)
+    }
     /// Whether the store was read or refreshed once — until then an empty
     /// shelf means "not loaded yet", not "nothing there". Since the store reads in
     /// the background, the empty state otherwise showed briefly on launch.
@@ -239,14 +264,14 @@ public final class LibraryService {
         // The whole extract only once the lantern is out (``LaunchQuiet``): decoding 30 MB took
         // the two performance cores exactly while it burned. The core above carries Home until then.
         await LaunchQuiet.wait()
-        let built = await Task.detached(priority: .userInitiated) {
+        let (built, loaded) = await Task.detached(priority: .userInitiated) {
             let extracts = identifiers.compactMap { persistence.loadExtract($0) }
             let shelf = Shelf(
                 extracts: LibraryService.withStock(LibraryService.ordered(extracts), stockTitle),
                 capabilities: capabilities,
                 keep: keep, saved: saved, bookSeriesList: bookSeriesList, maxAge: maxAge, hidesUnrated: hidesUnrated)
             shelf.precompute()
-            return shelf
+            return (shelf, extracts)
         }.value
         defer {
             ready = true
@@ -255,6 +280,7 @@ public final class LibraryService {
         // Only as long as no fresh extract is there — the titles from the store and the core do not
         // count. States that came during the core go onto the whole shelf.
         guard regalAusKern || !shelf.extracts.contains(where: { !$0.isSupplement }) else { return }
+        remember(loaded)
         var whole = await withPending(built)
         for (identifier, state) in statesDuringCore { whole = whole.with(state, for: identifier) }
         let toWrite = Set(statesDuringCore.keys.map(\.source))
@@ -273,6 +299,7 @@ public final class LibraryService {
     /// an iPhone noticeable time, and refreshing runs while one is already scrolling. If
     /// keep or saved list change meanwhile, they are applied afterwards.
     private func build(_ extracts: [LibraryExtract], sources: [any Source]) async -> Shelf {
+        remember(extracts)
         let capabilities = LibraryService.capabilities(sources)
         let keep = keep
         let saved = savedList.entries
@@ -687,11 +714,17 @@ public final class LibraryService {
         }
         let sources = sources()
         var extracts = Dictionary(
-            uniqueKeysWithValues: shelf.extracts.filter { !$0.isSupplement }.map { ($0.source, $0) })
+            uniqueKeysWithValues: shelf.extracts.filter { !$0.isSupplement }.compactMap { e in
+                full(e.source).map { (e.source, $0) }
+            })
         var newFailures: [SourceID: SourceError] = [:]
         var answered = false
         var fresh: [LibraryExtract] = []
+        // At most four banner updates a second: Kavita reports every series, 140 a second, and
+        // each one was a task on the main actor and a banner rebuild.
+        let throttle = ProgressThrottle()
         let report: @Sendable (SourceID, Int, Int) -> Void = { [weak self] source, loaded, total in
+            guard throttle.passes(source, done: loaded >= total) else { return }
             Task { @MainActor in self?.report(source, loaded: loaded, total: total) }
         }
         defer { scan = [:] }
@@ -763,6 +796,7 @@ public final class LibraryService {
         let signedIn = Set(sources.map(\.identifier))
         let remaining = extracts.values.filter { signedIn.contains($0.source) }
         for identifier in extracts.keys where !signedIn.contains(identifier) {
+            unfilteredStore[identifier] = nil
             await writer.remove(identifier)
             if let catalog { try? catalog.remove(source: identifier) }
         }
@@ -822,7 +856,7 @@ public final class LibraryService {
                 while self?.holdsBack == true {
                     try? await Task.sleep(for: .seconds(5))
                 }
-                await self?.refresh(only: identifier)
+                await self?.refresh(only: identifier, fromScratch: true, quiet: true)
                 self?.fullPlanned.remove(identifier)
             }
         }
@@ -830,25 +864,45 @@ public final class LibraryService {
 
     /// "Rebuild catalog": take the source out of the catalog and fetch it anew, without the
     /// sync of only the changes — if something looks wrong.
-    public func rebuild(_ identifier: SourceID) async {
+    ///
+    /// - Parameter fromScratch: also without what the source remembers (Kavita's series
+    ///   markers) - for "Rebuild catalog". A changed library choice keeps them: unchanged
+    ///   series need not be fetched again.
+    public func rebuild(_ identifier: SourceID, fromScratch: Bool = true) async {
         if let catalog {
             await Task.detached(priority: .userInitiated) { try? catalog.remove(source: identifier) }.value
             catalogState += 1
         }
-        await refresh(only: identifier)
+        await refresh(only: identifier, fromScratch: fromScratch)
     }
 
-    public func refresh(only identifier: SourceID) async {
+    /// - Parameter quiet: no banner - the background full sync.
+    public func refresh(only identifier: SourceID, fromScratch: Bool = false, quiet: Bool = false) async {
+        // Behind a running big refresh, not beside it: after signing in, the sign-in's refresh
+        // and the library choice's rebuild fetched all 25,000 Kavita series twice at once.
+        while refreshing { try? await Task.sleep(for: .milliseconds(250)) }
+        refreshing = true
+        defer {
+            refreshing = false
+            scan = [:]
+        }
         let sources = sources()
+        let throttle = ProgressThrottle()
+        let report: @Sendable (SourceID, Int, Int) -> Void = { [weak self] source, loaded, total in
+            guard !quiet, throttle.passes(source, done: loaded >= total) else { return }
+            Task { @MainActor in self?.report(source, loaded: loaded, total: total) }
+        }
         guard let source = sources.first(where: { $0.identifier == identifier }),
-            var extract = try? await source.library()
+            var extract = try? await source.library(previously: fromScratch ? nil : full(identifier), progress: {
+                report(identifier, $0, $1)
+            })
         else { return }
         // Collections and saved list as in the big refresh — otherwise the shelves (also
         // the magic shelves) would drop out of the shelf after a sync of only this source.
         if source.capabilities.contains(.collections) {
             if let collections = try? await source.collections() {
                 extract = extract.with(collections: collections)
-            } else if let old = shelf.extracts.first(where: { $0.source == identifier && !$0.isSupplement }) {
+            } else if let old = full(identifier) {
                 extract = extract.with(collections: old.collections)
             }
         }
@@ -858,7 +912,9 @@ public final class LibraryService {
         await pendingTask?.value
         await writer.write(extract)
         await fillCatalog([extract])
-        var extracts = shelf.extracts.filter { $0.source != identifier && !$0.isSupplement }
+        var extracts = shelf.extracts.filter { $0.source != identifier && !$0.isSupplement }.compactMap {
+            full($0.source)
+        }
         extracts.append(extract)
         // Built and precomputed off the main thread like in ``refresh()`` — this runs as the quiet
         // full sync twenty seconds after the start, while the app is in use.
@@ -928,9 +984,7 @@ public final class LibraryService {
     /// Schedules a source's extract for bundled writing (``StoreWriter``).
     /// - Parameter statesOnly: only reading states changed — then the writer writes only them.
     private func enqueueStore(_ source: SourceID, statesOnly: Bool = false) {
-        guard !regalAusKern,
-            let extract = shelf.extracts.first(where: { $0.source == source && !$0.isSupplement })
-        else {
+        guard !regalAusKern, let extract = full(source) else {
             return
         }
         let writer = writer
@@ -1513,5 +1567,19 @@ final class ShelfMemo {
         genres.removeAll(keepingCapacity: true)
         collections.removeAll(keepingCapacity: true)
         overviews.removeAll(keepingCapacity: true)
+    }
+}
+
+/// Lets a progress report through at most every quarter second per source, and always the last.
+final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: [SourceID: Date] = [:]
+
+    func passes(_ source: SourceID, done: Bool, now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if !done, let previous = last[source], now.timeIntervalSince(previous) < 0.25 { return false }
+        last[source] = now
+        return true
     }
 }

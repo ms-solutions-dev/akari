@@ -1,4 +1,5 @@
 import Bedrock
+import CryptoKit
 import Foundation
 import SourcesKit
 import Synchronization
@@ -204,6 +205,10 @@ public final class KavitaSource: Source, Sendable {
                 readingStates.merge(part.states) { new, _ in new }
                 if let series = part.series { resultSeries.append(series) }
                 markers[s.id] = saved
+            } else if let saved = reuse.markers[s.id], saved.marker == marker, saved.references.isEmpty {
+                // A series without chapters (empty folder, all files unreadable) stays empty:
+                // before, nothing of it was reusable and it was fetched on every sync.
+                markers[s.id] = saved
             } else {
                 toFetch.append(s)
             }
@@ -218,7 +223,7 @@ public final class KavitaSource: Source, Sendable {
                 guard next < toFetch.count else { return }
                 let id = toFetch[next].id
                 next += 1
-                cluster.addTask { (id, try await self.volumes(id)) }
+                cluster.addTask { (id, await self.volumesRetrying(id)) }
             }
             for _ in 0..<Self.concurrency { launch() }
             for try await (id, volumes) in cluster {
@@ -231,7 +236,17 @@ public final class KavitaSource: Source, Sendable {
 
         var newReferences: [Int: KavitaMapping.ChapterReference] = [:]
         for s in toFetch {
-            guard let volumes = fetched[s.id] else { continue }
+            guard let volumes = fetched[s.id] else {
+                // Not fetched this time (gone mid-scan, or the server kept failing): what the
+                // previous extract knew stays, with its old marker - so the next sync asks again.
+                if let saved = reuse.markers[s.id], let part = reuse.share[String(s.id)] {
+                    title += part.title
+                    readingStates.merge(part.states) { new, _ in new }
+                    if let series = part.series { resultSeries.append(series) }
+                    markers[s.id] = saved
+                }
+                continue
+            }
             let part = mapSeries(
                 s, volumes: volumes,
                 readingDirection: KavitaMapping.readingDirection(
@@ -253,7 +268,7 @@ public final class KavitaSource: Source, Sendable {
         first.withLock { $0 = firstPerSeries }
 
         let state = Date()
-        save(MarkerNote(state: state, seriesList: markers))
+        save(MarkerNote(state: state, seriesList: markers, fingerprint: Self.fingerprint(title)))
         Diagnostics.step(
             "Kavita: \(resultSeries.count) series (\(toFetch.count) fetched), \(title.count) titles, \(readingStates.count) reading states",
             since: start, area: "Source")
@@ -639,6 +654,21 @@ public final class KavitaSource: Source, Sendable {
         return part
     }
 
+    /// ``volumes(_:)`` with two more attempts on a transport error; after that `nil`. Before,
+    /// one timeout among 25,000 fetches threw the whole import away - after twenty minutes.
+    private func volumesRetrying(_ seriesId: Int) async -> [KavitaResponses.Volume]? {
+        for attempt in 0..<3 {
+            do {
+                return try await volumes(seriesId)
+            } catch is CancellationError {
+                return nil
+            } catch {
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(400 * (attempt + 1))) }
+            }
+        }
+        return nil
+    }
+
     /// The volumes of a series — `nil` if the series vanished between list and fetch
     /// (a scan is running); then it is missing this time instead of tipping over the extract.
     private func volumes(_ seriesId: Int) async throws -> [KavitaResponses.Volume]? {
@@ -652,16 +682,42 @@ public final class KavitaSource: Source, Sendable {
     }
 
     /// Pages through `all-v2` to the last page named by the `Pagination` header.
+    /// The first page names the number of pages; the rest come four at a time (before: 52
+    /// pages one after the other on every sync, also when nothing had changed).
     private func allSeries() async throws -> [KavitaResponses.Series] {
-        var all: [KavitaResponses.Series] = []
-        var page = 1
-        while true {
-            let (data, response) = try await seriesPage(page, size: Self.pageSize)
-            let list = try decodeLenient(Lenient<KavitaResponses.Series>.self, data, "all-v2").wrappedValue
-            all += list
-            let last = sheet(response).map { page >= $0.totalPages } ?? (list.count < Self.pageSize)
-            if list.isEmpty || last { break }
-            page += 1
+        let (data, response) = try await seriesPage(1, size: Self.pageSize)
+        let first = try decodeLenient(Lenient<KavitaResponses.Series>.self, data, "all-v2").wrappedValue
+        var all = first
+        if let total = sheet(response)?.totalPages, total > 1 {
+            var pages: [Int: [KavitaResponses.Series]] = [:]
+            try await withThrowingTaskGroup(of: (Int, [KavitaResponses.Series]).self) { cluster in
+                var next = 2
+                func launch() {
+                    guard next <= total else { return }
+                    let page = next
+                    next += 1
+                    cluster.addTask {
+                        let (data, _) = try await self.seriesPage(page, size: Self.pageSize)
+                        return (page, try self.decodeLenient(Lenient<KavitaResponses.Series>.self, data, "all-v2").wrappedValue)
+                    }
+                }
+                for _ in 0..<4 { launch() }
+                for try await (page, list) in cluster {
+                    pages[page] = list
+                    launch()
+                }
+            }
+            for page in 2...total { all += pages[page] ?? [] }
+        } else if sheet(response) == nil, first.count == Self.pageSize {
+            // No Pagination header: page on until a short page, as before.
+            var page = 2
+            while true {
+                let (data, _) = try await seriesPage(page, size: Self.pageSize)
+                let list = try decodeLenient(Lenient<KavitaResponses.Series>.self, data, "all-v2").wrappedValue
+                all += list
+                if list.count < Self.pageSize { break }
+                page += 1
+            }
         }
         var seen = Set<Int>()
         return all.filter { seen.insert($0.id).inserted }
@@ -704,17 +760,32 @@ public final class KavitaSource: Source, Sendable {
         }
     }
 
-    /// The markers of the last extract, with its timestamp: only a previous extract
-    /// with exactly this state may contribute series — an older one does not know the states
-    /// written since.
+    /// The markers of the last extract, with a fingerprint of its catalog (the titles it
+    /// holds): a previous extract may contribute series when it is that catalog.
+    ///
+    /// **Why a fingerprint, not the timestamp** (device test 26.12.: a cold start fetched all
+    /// 25,700 series again): the note got a new timestamp on every sync, but the library only
+    /// rewrites the stored extract when its catalog changed - so after the second sync the two
+    /// never matched again. Reading states need no guard here: what was read is in the marker.
+    /// The fingerprint still catches the one case the timestamp was for - the app killed between
+    /// saving the note and writing an extract with a different catalog.
     struct MarkerNote: Codable, Sendable {
         let state: Date
         let seriesList: [Int: SeriesMarker]
+        var fingerprint: String? = nil
 
         enum CodingKeys: String, CodingKey, CaseIterable {
             case state = "stand"
             case seriesList = "serien"
+            case fingerprint = "abdruck"
         }
+    }
+
+    /// The catalog of an extract in a few bytes: its title identifiers, sorted.
+    static func fingerprint(_ titles: [Title]) -> String {
+        var hash = SHA256()
+        for id in titles.map(\.identifier.id).sorted() { hash.update(data: Data((id + "\n").utf8)) }
+        return hash.finalize().prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
     private struct Reusable {
@@ -724,7 +795,8 @@ public final class KavitaSource: Source, Sendable {
 
     private func reusable(_ previously: LibraryExtract?) -> Reusable {
         guard let previously, !previously.isSupplement, !previously.title.isEmpty, let note = markerNote(),
-            abs(previously.state.timeIntervalSince(note.state)) < 1
+            note.fingerprint.map({ $0 == Self.fingerprint(previously.title) })
+                ?? (abs(previously.state.timeIntervalSince(note.state)) < 1)
         else { return Reusable() }
         var share: [String: SeriesPart] = [:]
         let seriesList = Dictionary(previously.seriesList.map { ($0.identifier.id, $0) }) { a, _ in a }

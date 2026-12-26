@@ -85,7 +85,7 @@ struct SignInView: View {
                 identifier: question.identifier, libraries: question.libraries, title: question.title
             ) {
                 choiceAfterSignIn = nil
-                Task { await inventory.rebuild(question.identifier) }
+                Task { await inventory.rebuild(question.identifier, fromScratch: false) }
                 back()
             }
         }
@@ -97,7 +97,7 @@ struct SignInView: View {
         }
         .onDisappear {
             guard choiceChanged, let identifier = state.account?.identifier else { return }
-            Task { await inventory.rebuild(identifier) }
+            Task { await inventory.rebuild(identifier, fromScratch: false) }
         }
         .sheet(item: $certificate, onDismiss: afterCertificate) { question in
             CertificateQuestionView(question: question) { trusted in

@@ -17,7 +17,7 @@ import Testing
                 "benutzername", "nutzerId", "rollen", "schluessel", "schluesselId", "server",
             ])
         #expect(Set(KavitaSource.SeriesMarker.CodingKeys.allCases.map(\.rawValue)) == ["bezuege", "marke"])
-        #expect(Set(KavitaSource.MarkerNote.CodingKeys.allCases.map(\.rawValue)) == ["serien", "stand"])
+        #expect(Set(KavitaSource.MarkerNote.CodingKeys.allCases.map(\.rawValue)) == ["abdruck", "serien", "stand"])
     }
 
 }
